@@ -1,0 +1,48 @@
+id = "local.mcp-status"
+name = "MCP Status"
+version = "0.1.0"
+description = "在右侧栏显示 OpenCode 会话就绪状态（READY / 加载中 / 繁忙）与 MCP 服务器连接状态，支持自动刷新与错误详情。"
+authors = ["local"]
+license = "MIT"
+change-notes = "0.1.0：显示 MCP 连接状态与修复建议；新增会话就绪检测，通过 OpenCode 只读 API 判断服务、配置与 MCP 初始化是否完成，就绪时在面板顶部显示 READY。"
+categories = ["tools", "ai"]
+icon = "icon.svg"
+icon-dark = "icon_dark.svg"
+engines.openidea = "^1.26"
+wasm = "dist/plugin.wasm"
+activation = ["on-view:mcp-status"]
+
+[capabilities]
+required = ["process:opencode", "project.read"]
+
+[capabilities.reasons]
+"process:opencode" = "运行只读命令 `opencode mcp list` 与 `opencode api GET /api/info`、`/api/config`、`/api/mcp`、`/api/session/active`，读取 MCP 连接状态与当前会话就绪状态；以及修复诊断时运行 `opencode debug config` / `opencode reload`。"
+"project.read" = "在当前项目根目录运行上述命令，以便读取项目级 OpenCode MCP 配置与会话状态。"
+
+[[contributes.commands]]
+id = "refresh"
+title = "MCP: 刷新状态"
+category = "MCP"
+
+[[contributes.commands]]
+id = "reveal"
+title = "MCP: 显示状态面板"
+category = "MCP"
+
+[[contributes.commands]]
+id = "open-permissions"
+title = "MCP: 打开权限设置"
+category = "MCP"
+
+[[contributes.views]]
+id = "mcp-status"
+title = "MCP 状态"
+location = "right"
+icon = "view.svg"
+web = "web/index.html"
+
+[[contributes.statusBar]]
+id = "mcp-status"
+text = "MCP 状态"
+tooltip = "点击打开右侧栏 MCP 状态面板"
+command = "reveal"

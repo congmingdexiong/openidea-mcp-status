@@ -1,0 +1,1357 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP 状态</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: var(--openidea-bg, transparent);
+    --fg: var(--openidea-fg, #cccccc);
+    --fg-muted: var(--openidea-fg-muted, #8b949e);
+    --border: var(--openidea-border, #3c3c3c);
+    --hover: var(--openidea-bg-hover, rgba(255, 255, 255, 0.06));
+    --input: var(--openidea-bg-input, rgba(255, 255, 255, 0.06));
+    --accent: var(--openidea-accent, #4c9aff);
+    --danger: var(--openidea-danger, #e5534b);
+    --warning: var(--openidea-warning, #d29922);
+    --success: var(--openidea-success, #3fb950);
+    --font: var(--openidea-font-ui, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif);
+    --mono: var(--openidea-font-mono, ui-monospace, Consolas, monospace);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    font: 13px/1.45 var(--font);
+    color: var(--fg);
+    background: var(--bg);
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    flex: 0 0 auto;
+  }
+  .bar .grow { flex: 1 1 auto; }
+  button {
+    font: inherit;
+    color: var(--fg);
+    background: var(--input);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 3px 8px;
+    cursor: pointer;
+  }
+  button:hover { background: var(--hover); border-color: var(--accent); }
+  button:active { transform: translateY(1px); }
+  button[disabled] { opacity: 0.5; cursor: default; }
+  button[disabled]:active { transform: none; }
+  .ready-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+  .ready-banner.ready {
+    border-left-color: var(--success);
+    background: color-mix(in srgb, var(--success) 13%, transparent);
+  }
+  .ready-banner.loading {
+    border-left-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  .ready-banner.busy {
+    border-left-color: var(--warning);
+    background: color-mix(in srgb, var(--warning) 13%, transparent);
+  }
+  .ready-banner.not-ready {
+    border-left-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+  .ready-indicator {
+    flex: 0 0 auto;
+    width: 10px;
+    height: 10px;
+    margin-top: 4px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent);
+  }
+  .ready-banner.ready .ready-indicator { color: var(--success); }
+  .ready-banner.loading .ready-indicator { color: var(--accent); }
+  .ready-banner.busy .ready-indicator { color: var(--warning); }
+  .ready-banner.not-ready .ready-indicator { color: var(--danger); }
+  .ready-banner.loading .ready-indicator,
+  .ready-banner.busy .ready-indicator { animation: pulse 1.1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; transform: scale(0.85); } }
+  .ready-body { flex: 1 1 auto; min-width: 0; }
+  .ready-title {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.4;
+    letter-spacing: 0.2px;
+    overflow-wrap: anywhere;
+  }
+  .ready-banner.ready .ready-title { color: color-mix(in srgb, var(--success) 88%, var(--fg)); }
+  .ready-banner.loading .ready-title { color: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
+  .ready-banner.busy .ready-title { color: color-mix(in srgb, var(--warning) 88%, var(--fg)); }
+  .ready-banner.not-ready .ready-title { color: color-mix(in srgb, var(--danger) 88%, var(--fg)); }
+  .ready-detail {
+    margin-top: 3px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .ready-retry {
+    flex: 0 0 auto;
+    font-size: 11px;
+    padding: 2px 7px;
+  }
+  .summary {
+    padding: 7px 10px;
+    font-size: 12px;
+    color: var(--fg-muted);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    flex: 0 0 auto;
+  }
+  .summary b { color: var(--fg); font-weight: 600; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 999px;
+    padding: 1px 7px;
+    font-size: 11px;
+    line-height: 18px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .pill.connected { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+  .pill.failed { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+  .pill.other { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+  .pill .dot, .card .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: 0 0 auto;
+  }
+  .notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 6px 9px 6px 8px;
+    border-bottom: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--fg);
+    font-size: 12px;
+    line-height: 1.5;
+    flex: 0 0 auto;
+  }
+  .notice.ok { border-left-color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
+  .notice.err { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+  .notice.warn { border-left-color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
+  .notice.info { border-left-color: var(--accent); }
+  .notice.ok .notice-text { color: color-mix(in srgb, var(--success) 78%, var(--fg)); }
+  .notice.err .notice-text { color: color-mix(in srgb, var(--danger) 82%, var(--fg)); }
+  .notice.warn .notice-text { color: color-mix(in srgb, var(--warning) 82%, var(--fg)); }
+  .notice-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .notice button {
+    flex: 0 0 auto;
+    padding: 0 5px;
+    line-height: 18px;
+    background: transparent;
+    border-color: transparent;
+    color: inherit;
+  }
+  .notice button:hover { background: var(--hover); border-color: currentColor; }
+  .list-wrap { flex: 1 1 auto; overflow: auto; }
+  .list { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 9px;
+    background: var(--input);
+    min-width: 0;
+  }
+  .card-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .card-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+  .card .dot.connected { background: var(--success); }
+  .card .dot.failed { background: var(--danger); }
+  .card .dot.other { background: var(--warning); }
+  .card .status {
+    flex: 0 0 auto;
+    font-size: 11px;
+    line-height: 18px;
+    padding: 0 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .status.connected { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+  .status.failed { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+  .status.other { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+  .card-detail {
+    margin-top: 5px;
+    color: var(--fg-muted);
+    font-size: 11.5px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .card-detail.err { color: color-mix(in srgb, var(--danger) 82%, var(--fg)); }
+  .card-actions { margin-top: 7px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .fix-btn {
+    font-size: 12px;
+    padding: 3px 9px;
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    background: color-mix(in srgb, var(--accent) 10%, var(--input));
+    color: color-mix(in srgb, var(--accent) 80%, var(--fg));
+  }
+  .fix-btn:hover { background: color-mix(in srgb, var(--accent) 20%, var(--input)); border-color: var(--accent); }
+  .rem {
+    margin-top: 8px;
+    padding: 8px 9px;
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+    min-width: 0;
+  }
+  .rem.rem-waiting { border-color: color-mix(in srgb, var(--accent) 52%, var(--border)); }
+  .rem.rem-expired { border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); background: color-mix(in srgb, var(--warning) 7%, transparent); }
+  .rem.rem-failed { border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); background: color-mix(in srgb, var(--danger) 6%, transparent); }
+  .rem.rem-success { border-color: color-mix(in srgb, var(--success) 55%, var(--border)); background: color-mix(in srgb, var(--success) 10%, transparent); }
+  .rem-title {
+    font-weight: 600;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-wrap: anywhere;
+  }
+  .rem-waiting .rem-title { color: var(--accent); }
+  .rem-expired .rem-title { color: var(--warning); }
+  .rem-failed .rem-title { color: var(--danger); }
+  .rem-success .rem-title { color: var(--success); }
+  .rem-summary {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--fg);
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .rem-wait {
+    margin-top: 6px;
+    padding: 5px 7px;
+    border-radius: 5px;
+    background: var(--input);
+    color: var(--fg-muted);
+    font-size: 11.5px;
+    line-height: 1.5;
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 3px 4px;
+    overflow-wrap: anywhere;
+  }
+  .rem-wait .spin { margin-top: 2px; flex: 0 0 auto; }
+  .rem-countdown { color: var(--accent); white-space: nowrap; }
+  .rem-timeout {
+    margin-top: 6px;
+    padding: 5px 7px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--warning) 12%, transparent);
+    color: color-mix(in srgb, var(--warning) 80%, var(--fg));
+    font-size: 11.5px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .rem-note {
+    margin-top: 6px;
+    padding: 5px 7px;
+    border-radius: 5px;
+    background: var(--input);
+    color: var(--fg-muted);
+    font-size: 11.5px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .rem-note-err {
+    color: color-mix(in srgb, var(--danger) 75%, var(--fg));
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
+  }
+  .rem-steps {
+    margin: 7px 0 0;
+    padding-left: 18px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--fg);
+  }
+  .rem-steps li { margin: 0 0 4px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+  .rem-steps li:last-child { margin-bottom: 0; }
+  .inline-code, .rem code { font-family: var(--mono); font-size: 11px; }
+  .inline-code {
+    padding: 0 3px;
+    border-radius: 3px;
+    background: var(--input);
+    color: var(--fg);
+  }
+  .rem-cmd {
+    margin-top: 7px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 6px 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--input);
+    min-width: 0;
+  }
+  .rem-cmd code {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--fg);
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .copy-btn { flex: 0 0 auto; font-size: 11px; padding: 1px 6px; }
+  .rem-config {
+    margin-top: 6px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+  }
+  .rem-config code {
+    color: var(--fg);
+    user-select: text;
+    -webkit-user-select: text;
+    overflow-wrap: anywhere;
+  }
+  .rem-actions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; }
+  .act-btn { font-size: 11.5px; padding: 3px 8px; }
+  .act-btn.primary {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, var(--input));
+    color: color-mix(in srgb, var(--accent) 80%, var(--fg));
+  }
+  .act-btn.primary:hover { background: color-mix(in srgb, var(--accent) 26%, var(--input)); }
+  .empty, .error-box {
+    margin: 10px 8px;
+    padding: 12px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    color: var(--fg-muted);
+    font-size: 12px;
+  }
+  .empty { text-align: center; line-height: 1.7; }
+  .error-box { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
+  .error-title {
+    color: var(--danger);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .error-hint {
+    margin-top: 8px;
+    color: var(--fg);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    line-height: 1.6;
+  }
+  .error-actions { margin-top: 9px; display: flex; gap: 6px; flex-wrap: wrap; }
+  details.raw {
+    margin: 0 8px 10px;
+    border-top: 1px solid var(--border);
+    padding-top: 6px;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+  details.raw summary { cursor: pointer; user-select: none; }
+  details.raw pre {
+    margin: 6px 0 0;
+    padding: 8px;
+    border-radius: 5px;
+    background: var(--input);
+    color: var(--fg);
+    font: 11px/1.5 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 220px;
+    overflow: auto;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .loading { padding: 18px 10px; text-align: center; color: var(--fg-muted); }
+  .spin {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    margin-right: 5px;
+    vertical-align: -1px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  .spin.mini {
+    width: 9px;
+    height: 9px;
+    margin-right: 0;
+    border-width: 1.5px;
+    vertical-align: 0;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .foot {
+    flex: 0 0 auto;
+    padding: 4px 9px;
+    border-top: 1px solid var(--border);
+    color: var(--fg-muted);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .muted { color: var(--fg-muted); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <button id="refresh" title="立即刷新 MCP 状态">刷新</button>
+    <span class="grow"></span>
+    <label class="muted" id="auto-label" title="自动刷新 MCP 状态"><input id="auto" type="checkbox" checked> 自动</label>
+  </div>
+  <div class="ready-banner" id="ready-banner" hidden>
+    <span class="ready-indicator"></span>
+    <div class="ready-body">
+      <div class="ready-title" id="ready-title"></div>
+      <div class="ready-detail" id="ready-detail"></div>
+    </div>
+    <button class="ready-retry" id="ready-recheck" type="button" title="重新检测会话就绪状态">重检</button>
+  </div>
+  <div class="summary" id="summary">
+    <span class="muted">正在读取…</span>
+  </div>
+  <div class="notice" id="notice" hidden>
+    <span class="notice-text" id="notice-text"></span>
+    <button id="notice-close" type="button" title="关闭提示" aria-label="关闭提示">×</button>
+  </div>
+  <div class="list-wrap" id="list-wrap">
+    <div class="loading" id="loading"><span class="spin"></span>正在读取 MCP 状态…</div>
+    <div class="error-box" id="error" hidden>
+      <div class="error-title" id="error-title"></div>
+      <div class="error-hint" id="error-hint"></div>
+      <div class="error-actions">
+        <button id="open-permissions">打开权限设置</button>
+        <button id="retry">重试</button>
+      </div>
+    </div>
+    <div class="list" id="list" hidden></div>
+    <div class="empty" id="empty" hidden></div>
+    <details class="raw" id="raw" hidden>
+      <summary>查看原始输出（opencode mcp list）</summary>
+      <pre id="raw-text"></pre>
+    </details>
+  </div>
+  <div class="foot" id="foot">尚未刷新</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var POLL_MS = 600000;
+  var REFRESH_TIMEOUT_MS = 25000;
+  var FIX_TIMEOUT_MS = 60000;
+  var ACTION_TIMEOUT_MS = 60000;
+  var NOTICE_AUTO_HIDE_MS = 8000;
+
+  var state = {
+    busy: false,
+    busyStarted: 0,
+    lastSnapshot: 0,
+    lastOk: false,
+    pointerAt: Date.now(),
+    timer: null,
+    snapshot: null,
+    prevStates: Object.create(null),
+    remediations: Object.create(null),
+    successes: Object.create(null),
+    busyServers: Object.create(null),
+    pendingActions: Object.create(null),
+    readyState: null,
+    notice: null
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+  var listEl = $("list");
+  var loadingEl = $("loading");
+  var emptyEl = $("empty");
+  var errorEl = $("error");
+  var summaryEl = $("summary");
+  var readyBannerEl = $("ready-banner");
+  var readyTitleEl = $("ready-title");
+  var readyDetailEl = $("ready-detail");
+  var footEl = $("foot");
+  var rawEl = $("raw");
+  var rawTextEl = $("raw-text");
+  var noticeEl = $("notice");
+  var noticeTextEl = $("notice-text");
+
+  var STATE_LABELS = {
+    connected: "已连接",
+    failed: "连接失败",
+    auth: "需要认证",
+    disabled: "已禁用",
+    pending: "连接中",
+    unknown: "状态未知"
+  };
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function send(obj) {
+    try {
+      if (window.openidea && typeof window.openidea.postMessage === "function") {
+        window.openidea.postMessage(JSON.stringify(obj));
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function anyFixOrActionBusy() {
+    return Object.keys(state.busyServers).length > 0 || Object.keys(state.pendingActions).length > 0;
+  }
+
+  function waitingExists() {
+    var names = Object.keys(state.remediations);
+    for (var i = 0; i < names.length; i++) {
+      var rem = state.remediations[names[i]];
+      if (rem && rem.status === "waiting") return true;
+    }
+    return false;
+  }
+
+  function pollInterval() {
+    return POLL_MS;
+  }
+
+  function updateFoot() {
+    if (state.busy) {
+      footEl.textContent = "正在刷新…";
+      return;
+    }
+    if (!state.lastSnapshot) {
+      footEl.textContent = "尚未刷新";
+      return;
+    }
+    var time = new Date(state.lastSnapshot).toLocaleTimeString("zh-CN", { hour12: false });
+    var suffix = $("auto").checked ? " · 每 10 分钟自动检查" : " · 自动刷新已暂停";
+    footEl.textContent = (state.lastOk ? "更新于 " : "刷新失败 · ") + time + suffix;
+  }
+
+  function renderReadiness(snap) {
+    var r = snap && snap.readiness;
+    if (!r || !r.state) {
+      readyBannerEl.hidden = true;
+      state.readyState = null;
+      return;
+    }
+    var st = r.state;
+    state.readyState = st;
+    readyBannerEl.className = "ready-banner " + st;
+    readyTitleEl.textContent = r.title || "";
+    readyDetailEl.textContent = "";
+    appendInlineText(readyDetailEl, r.detail || "");
+    readyBannerEl.hidden = false;
+  }
+
+  function renderNotice() {
+    if (!state.notice) {
+      noticeEl.hidden = true;
+      noticeEl.className = "notice";
+      noticeTextEl.textContent = "";
+      return;
+    }
+    noticeEl.className = "notice " + state.notice.tone;
+    noticeTextEl.textContent = "";
+    appendInlineText(noticeTextEl, state.notice.text);
+    noticeEl.hidden = false;
+  }
+
+  function setNotice(text, tone) {
+    if (!text) {
+      state.notice = null;
+    } else {
+      state.notice = {
+        text: String(text),
+        tone: tone || "info",
+        at: Date.now()
+      };
+    }
+    renderNotice();
+  }
+
+  function appendInlineText(parent, text) {
+    var value = text === undefined || text === null ? "" : String(text);
+    var parts = value.split("`");
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      if (i % 2 === 1) {
+        parent.appendChild(el("code", "inline-code", parts[i]));
+      } else {
+        parent.appendChild(document.createTextNode(parts[i]));
+      }
+    }
+  }
+
+  function fallbackCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.left = "-1000px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  function copyText(text, button) {
+    var original = button.getAttribute("data-label") || button.textContent || "复制";
+    button.setAttribute("data-label", original);
+    var finish = function (ok) {
+      button.textContent = ok ? "已复制" : "复制失败";
+      button.disabled = false;
+      setTimeout(function () {
+        if (button.parentNode) button.textContent = original;
+        button.disabled = false;
+      }, 1500);
+    };
+    var fallback = function () { finish(fallbackCopy(text)); };
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        button.textContent = "复制中…";
+        button.disabled = true;
+        navigator.clipboard.writeText(text).then(function () { finish(true); }, fallback);
+      } else {
+        fallback();
+      }
+    } catch (_) {
+      fallback();
+    }
+  }
+
+  function requestRefresh(manual) {
+    if (state.busy) return;
+    if (anyFixOrActionBusy()) {
+      if (manual) footEl.textContent = "正在处理修复操作，请稍候…";
+      return;
+    }
+    state.busy = true;
+    state.busyStarted = Date.now();
+    state.pointerAt = Date.now();
+    $("refresh").disabled = true;
+    if (!state.lastSnapshot) {
+      loadingEl.hidden = false;
+      errorEl.hidden = true;
+      emptyEl.hidden = true;
+      listEl.hidden = true;
+    } else {
+      footEl.textContent = "正在刷新…";
+    }
+    if (!send({ type: "refresh" })) {
+      state.busy = false;
+      state.busyStarted = 0;
+      state.lastOk = false;
+      $("refresh").disabled = false;
+      loadingEl.hidden = true;
+      showError({
+        error: "无法连接到 OpenIDEA 插件后端。",
+        hint: "请确认插件已启用并重新打开此面板。"
+      }, "");
+      updateFoot();
+    }
+  }
+
+  function stateClass(st) {
+    if (st === "connected") return "connected";
+    if (st === "failed") return "failed";
+    return "other";
+  }
+
+  function makePill(text, cls) {
+    var pill = el("span", "pill " + cls);
+    pill.appendChild(el("span", "dot"));
+    pill.appendChild(document.createTextNode(text));
+    return pill;
+  }
+
+  function renderSummary(snap) {
+    summaryEl.textContent = "";
+    if (!snap || !snap.ok) {
+      summaryEl.appendChild(el("span", "muted", "无法读取 MCP 状态"));
+      return;
+    }
+    var total = Number(snap.total || 0);
+    var connected = Number(snap.connected || 0);
+    var failed = Number(snap.failed || 0);
+    var other = Number(snap.other || 0);
+
+    var main = document.createElement("span");
+    main.appendChild(document.createTextNode("已连接 "));
+    main.appendChild(el("b", null, String(connected)));
+    main.appendChild(document.createTextNode(" / " + total));
+    summaryEl.appendChild(main);
+
+    if (total > 0) {
+      summaryEl.appendChild(makePill(connected + " 已连接", "connected"));
+      if (failed > 0) summaryEl.appendChild(makePill(failed + " 失败", "failed"));
+      if (other > 0) summaryEl.appendChild(makePill(other + " 其他", "other"));
+    }
+  }
+
+  function countdownText(rem) {
+    if (!rem.deadline) return "";
+    var sec = Math.max(0, Math.ceil((rem.deadline - Date.now()) / 1000));
+    return "（剩余 " + sec + " 秒）";
+  }
+
+  function updateCountdowns() {
+    var nodes = document.querySelectorAll("[data-countdown]");
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var name = node.getAttribute("data-countdown");
+      var rem = state.remediations[name];
+      if (rem && rem.status === "waiting") {
+        node.textContent = countdownText(rem);
+      } else {
+        node.textContent = "";
+      }
+    }
+  }
+
+  function normalizeRemediation(msg) {
+    var rem = {};
+    var keys = Object.keys(msg || {});
+    for (var i = 0; i < keys.length; i++) rem[keys[i]] = msg[keys[i]];
+    rem.server = String(msg.server || "");
+    rem.status = typeof msg.status === "string" ? msg.status : "guidance";
+    rem.category = typeof msg.category === "string" ? msg.category : "generic";
+    rem.title = typeof msg.title === "string" ? msg.title : "";
+    rem.summary = typeof msg.summary === "string" ? msg.summary : "";
+    rem.note = typeof msg.note === "string" ? msg.note : "";
+    rem.timeoutNote = typeof msg.timeoutNote === "string" ? msg.timeoutNote : "";
+    rem.command = typeof msg.command === "string" ? msg.command : "";
+    rem.configPath = typeof msg.configPath === "string" ? msg.configPath : "";
+    rem.steps = Array.isArray(msg.steps)
+      ? msg.steps.filter(function (s) { return typeof s === "string"; })
+      : [];
+    rem.actions = Array.isArray(msg.actions)
+      ? msg.actions.filter(function (a) { return a && typeof a.id === "string"; }).map(function (a) {
+          return {
+            id: String(a.id),
+            label: typeof a.label === "string" && a.label ? a.label : String(a.id),
+            style: a.style === "primary" ? "primary" : "secondary"
+          };
+        })
+      : [];
+    rem.deadline = 0;
+    if (rem.status === "waiting") {
+      var wait = Number(msg.waitSeconds || 0);
+      if (!(wait > 0)) wait = 30;
+      rem.waitSeconds = wait;
+      rem.deadline = Date.now() + wait * 1000;
+      if (!rem.note) rem.note = "正在等待状态更新，请稍候…";
+      if (!rem.timeoutNote) {
+        rem.timeoutNote = "等待超时，请按步骤检查后点击「重新检测」。";
+      }
+    }
+    return rem;
+  }
+
+  function renderFixRow(name, st) {
+    var row = el("div", "card-actions");
+    var btn = el("button", "fix-btn");
+    btn.type = "button";
+    var busy = !!state.busyServers[name];
+    var pending = state.pendingActions[name];
+    if (busy) {
+      btn.disabled = true;
+      btn.title = "正在诊断并寻找连接方法…";
+      btn.appendChild(el("span", "spin mini"));
+      btn.appendChild(document.createTextNode(" 正在诊断…"));
+    } else {
+      var label = state.remediations[name]
+        ? "重新诊断"
+        : (st === "disabled" ? "查看启用方法" : "帮我连接");
+      btn.textContent = label;
+      if (pending) {
+        btn.disabled = true;
+        btn.title = "正在处理修复操作，请稍候…";
+      } else {
+        btn.title = st === "disabled"
+          ? "查看如何启用这个 MCP 服务器"
+          : "诊断失败原因并提供连接这个 MCP 的方法";
+        btn.onclick = function () { requestFix(name); };
+      }
+    }
+    row.appendChild(btn);
+    return row;
+  }
+
+  function renderSuccess(name, success) {
+    var box = el("div", "rem rem-success");
+    var title = el("div", "rem-title");
+    title.appendChild(el("span", null, "✓"));
+    title.appendChild(document.createTextNode(success && success.title ? success.title : "已连接成功"));
+    box.appendChild(title);
+    var summary = el("div", "rem-summary");
+    summary.textContent = success && success.summary
+      ? success.summary
+      : (name + " 已连接，MCP 服务可以正常使用。");
+    box.appendChild(summary);
+    return box;
+  }
+
+  function renderRemediation(name, rem) {
+    var status = rem.status || "guidance";
+    var box = el("div", "rem rem-" + status);
+
+    var titleRow = el("div", "rem-title");
+    if (status === "waiting") {
+      titleRow.appendChild(el("span", "spin mini"));
+      titleRow.appendChild(document.createTextNode(rem.title || "正在等待状态更新…"));
+    } else if (status === "expired") {
+      titleRow.appendChild(document.createTextNode(rem.title || "等待超时"));
+    } else {
+      titleRow.appendChild(document.createTextNode(rem.title || "修复建议"));
+    }
+    box.appendChild(titleRow);
+
+    if (rem.summary) {
+      var summary = el("div", "rem-summary");
+      appendInlineText(summary, rem.summary);
+      box.appendChild(summary);
+    }
+
+    if (status === "waiting") {
+      var wait = el("div", "rem-wait");
+      wait.appendChild(el("span", "spin mini"));
+      var waitNote = el("span");
+      appendInlineText(waitNote, rem.note || "正在等待状态更新，请稍候…");
+      wait.appendChild(waitNote);
+      var countdown = el("span", "rem-countdown");
+      countdown.setAttribute("data-countdown", name);
+      countdown.textContent = countdownText(rem);
+      wait.appendChild(countdown);
+      box.appendChild(wait);
+    } else if (status === "expired") {
+      var timeout = el("div", "rem-timeout");
+      appendInlineText(timeout, rem.timeoutNote || "等待超时，请按步骤检查后重试。");
+      box.appendChild(timeout);
+    } else if (rem.note) {
+      var note = el("div", "rem-note" + (status === "failed" ? " rem-note-err" : ""));
+      appendInlineText(note, rem.note);
+      box.appendChild(note);
+    }
+
+    if (rem.steps.length > 0) {
+      var ol = el("ol", "rem-steps");
+      rem.steps.forEach(function (step) {
+        var li = document.createElement("li");
+        appendInlineText(li, step);
+        ol.appendChild(li);
+      });
+      box.appendChild(ol);
+    }
+
+    if (rem.command) {
+      var cmdRow = el("div", "rem-cmd");
+      cmdRow.appendChild(el("code", "cmd-text", rem.command));
+      var copyBtn = el("button", "copy-btn");
+      copyBtn.type = "button";
+      copyBtn.textContent = "复制";
+      copyBtn.title = "复制命令";
+      copyBtn.onclick = function () { copyText(rem.command, copyBtn); };
+      cmdRow.appendChild(copyBtn);
+      box.appendChild(cmdRow);
+    }
+
+    if (rem.configPath) {
+      var cfgRow = el("div", "rem-config");
+      cfgRow.appendChild(el("span", "muted", "配置文件："));
+      cfgRow.appendChild(el("code", null, rem.configPath));
+      box.appendChild(cfgRow);
+    }
+
+    if (rem.actions.length > 0) {
+      var actionsRow = el("div", "rem-actions");
+      var pending = state.pendingActions[name];
+      var busy = !!state.busyServers[name];
+      rem.actions.forEach(function (act) {
+        var btn = el("button", "act-btn " + act.style);
+        btn.type = "button";
+        var isThis = pending && pending.action === act.id;
+        if (isThis) {
+          btn.appendChild(el("span", "spin mini"));
+          btn.appendChild(document.createTextNode(" " + act.label + "…"));
+        } else {
+          btn.textContent = act.label;
+        }
+        if (pending || busy) btn.disabled = true;
+        btn.onclick = function () { requestAction(name, act.id); };
+        actionsRow.appendChild(btn);
+      });
+      box.appendChild(actionsRow);
+    }
+
+    return box;
+  }
+
+  function renderCard(server) {
+    var name = String(server.name || "");
+    var st = typeof server.state === "string" ? server.state : "unknown";
+    var cls = stateClass(st);
+    var card = el("div", "card");
+    if (name) card.setAttribute("data-server", name);
+
+    var head = el("div", "card-head");
+    head.appendChild(el("span", "dot " + cls));
+
+    var nameEl = el("span", "card-name", name || "(未命名)");
+    nameEl.title = name;
+    head.appendChild(nameEl);
+
+    var status = el("span", "status " + cls, STATE_LABELS[st] || STATE_LABELS.unknown);
+    head.appendChild(status);
+    card.appendChild(head);
+
+    var detail = typeof server.detail === "string" ? server.detail.trim() : "";
+    var lowerDetail = detail.toLowerCase();
+    var generic = !detail || lowerDetail === "connected" || lowerDetail === "ready" ||
+      lowerDetail === "running" || lowerDetail === "failed" || lowerDetail === "error" ||
+      lowerDetail === "disabled" || lowerDetail === "needs auth" || lowerDetail === "needs_auth" ||
+      lowerDetail === "pending";
+    if (!generic) {
+      card.appendChild(el("div", "card-detail" + (st === "failed" || st === "auth" ? " err" : ""), detail));
+    }
+
+    var needsFix = !!name && (st === "failed" || st === "auth" || st === "disabled" || st === "unknown");
+    if (needsFix) card.appendChild(renderFixRow(name, st));
+
+    if (name && state.remediations[name]) {
+      card.appendChild(renderRemediation(name, state.remediations[name]));
+    }
+
+    if (name && state.successes[name] && st === "connected") {
+      card.appendChild(renderSuccess(name, state.successes[name]));
+    }
+
+    return card;
+  }
+
+  function renderOrphanCard(name) {
+    var card = el("div", "card");
+    if (name) card.setAttribute("data-server", name);
+    var head = el("div", "card-head");
+    head.appendChild(el("span", "dot other"));
+    var nameEl = el("span", "card-name", name || "(未命名)");
+    nameEl.title = name;
+    head.appendChild(nameEl);
+    head.appendChild(el("span", "status other", "诊断建议"));
+    card.appendChild(head);
+    var rem = state.remediations[name];
+    if (rem) card.appendChild(renderRemediation(name, rem));
+    return card;
+  }
+
+  function renderList() {
+    var snap = state.snapshot;
+    var valid = !!(snap && snap.ok);
+    var servers = valid && Array.isArray(snap.servers) ? snap.servers : [];
+    var seen = Object.create(null);
+    listEl.textContent = "";
+    servers.forEach(function (server) {
+      var name = String(server.name || "");
+      seen[name] = true;
+      listEl.appendChild(renderCard(server));
+    });
+    // 状态读取失败或服务器暂时不在列表中时，仍然显示已有的诊断建议。
+    Object.keys(state.remediations).forEach(function (name) {
+      if (seen[name]) return;
+      seen[name] = true;
+      listEl.appendChild(renderOrphanCard(name));
+    });
+    return listEl.childNodes.length > 0;
+  }
+
+  function showError(snap, raw) {
+    $("error-title").textContent = snap.error || "读取 MCP 状态失败";
+    $("error-hint").textContent = snap.hint || "";
+    errorEl.hidden = false;
+    loadingEl.hidden = true;
+    emptyEl.hidden = true;
+    listEl.hidden = true;
+    if (raw && raw.trim()) {
+      rawTextEl.textContent = raw;
+      rawEl.hidden = false;
+    } else {
+      rawEl.hidden = true;
+    }
+  }
+
+  function applySnapshot(snap) {
+    state.busy = false;
+    state.busyStarted = 0;
+    state.lastSnapshot = Date.now();
+    state.lastOk = !!snap.ok;
+    state.snapshot = snap;
+    $("refresh").disabled = false;
+    loadingEl.hidden = true;
+    renderReadiness(snap);
+
+    if (!snap.ok) {
+      renderSummary(snap);
+      showError(snap, snap.raw || "");
+      if (renderList()) listEl.hidden = false;
+      updateFoot();
+      updateCountdowns();
+      return;
+    }
+
+    errorEl.hidden = true;
+    var servers = Array.isArray(snap.servers) ? snap.servers : [];
+    var live = Object.create(null);
+    var prev = state.prevStates;
+    var nextPrev = Object.create(null);
+    var transitions = [];
+
+    servers.forEach(function (server) {
+      var name = String(server.name || "");
+      var st = typeof server.state === "string" ? server.state : "unknown";
+      live[name] = true;
+      nextPrev[name] = st;
+
+      if (st === "connected") {
+        var was = prev[name];
+        var hadRem = !!state.remediations[name];
+        if ((was && was !== "connected") || hadRem) {
+          state.successes[name] = {
+            title: "已连接成功",
+            summary: name + " 已连接，MCP 服务可以正常使用。"
+          };
+          if (hadRem) delete state.remediations[name];
+          if (was !== "connected") transitions.push(name);
+        }
+      } else {
+        delete state.successes[name];
+        var rem = state.remediations[name];
+        if (rem && rem.status === "connected") delete state.remediations[name];
+      }
+    });
+
+    Object.keys(state.remediations).forEach(function (name) {
+      if (!live[name]) delete state.remediations[name];
+    });
+    Object.keys(state.successes).forEach(function (name) {
+      if (!live[name]) delete state.successes[name];
+    });
+    state.prevStates = nextPrev;
+
+    renderSummary(snap);
+    if (servers.length === 0) {
+      listEl.hidden = true;
+      emptyEl.hidden = false;
+      emptyEl.textContent = "未配置任何 MCP 服务器。在 OpenCode 配置中添加 MCP 后，这里会自动显示连接状态和修复方法。";
+    } else {
+      emptyEl.hidden = true;
+      renderList();
+      listEl.hidden = false;
+    }
+
+    if (transitions.length > 0) {
+      setNotice(transitions.join("、") + " 已连接成功！", "ok");
+    }
+
+    if (snap.raw && typeof snap.raw === "string" && snap.raw.trim()) {
+      rawTextEl.textContent = snap.raw;
+      rawEl.hidden = false;
+    } else {
+      rawEl.hidden = true;
+    }
+    updateFoot();
+    updateCountdowns();
+  }
+
+  function applyRemediation(msg) {
+    var name = String(msg.server || "");
+    if (!name) return;
+    delete state.busyServers[name];
+
+    if (msg.status === "connected") {
+      delete state.remediations[name];
+      state.successes[name] = {
+        title: "已连接成功",
+        summary: typeof msg.summary === "string" && msg.summary
+          ? msg.summary
+          : (name + " 已连接，MCP 服务可以正常使用。")
+      };
+      renderList();
+      updateFoot();
+      return;
+    }
+
+    delete state.successes[name];
+    state.remediations[name] = normalizeRemediation(msg);
+    if (renderList()) listEl.hidden = false;
+    updateFoot();
+    updateCountdowns();
+  }
+
+  function noticeTone(msg) {
+    if (!msg.ok) return "err";
+    var wait = Number(msg.waitSeconds || 0);
+    if (wait > 0) return "info";
+    var message = typeof msg.message === "string" ? msg.message : "";
+    if (message.indexOf("仍未连接") !== -1 || message.indexOf("没有找到") !== -1 || message.indexOf("失败") !== -1) {
+      return "warn";
+    }
+    return "ok";
+  }
+
+  function applyActionResult(msg) {
+    var name = String(msg.server || "");
+    if (!name) return;
+    delete state.pendingActions[name];
+
+    var wait = Number(msg.waitSeconds || 0);
+    if (wait > 0) {
+      var message = typeof msg.message === "string" && msg.message
+        ? msg.message
+        : "正在等待状态更新，请稍候…";
+      var rem = state.remediations[name];
+      if (rem) {
+        rem.status = "waiting";
+        rem.waitSeconds = wait;
+        rem.deadline = Date.now() + wait * 1000;
+        rem.note = message;
+        if (!rem.timeoutNote) {
+          rem.timeoutNote = "等待超时，请按步骤检查后点击「重新检测」。";
+        }
+      } else {
+        state.remediations[name] = normalizeRemediation({
+          type: "remediation",
+          server: name,
+          status: "waiting",
+          category: "generic",
+          title: "正在等待状态更新…",
+          summary: message,
+          steps: [],
+          actions: [{ id: "recheck", label: "重新检测", style: "primary" }],
+          note: message,
+          timeoutNote: "等待超时，请点击「重新检测」。",
+          waitSeconds: wait
+        });
+      }
+      delete state.successes[name];
+    }
+
+    var text = typeof msg.message === "string" && msg.message
+      ? msg.message
+      : (msg.ok ? "操作完成。" : "操作失败。");
+    setNotice(text, noticeTone(msg));
+    renderList();
+    updateFoot();
+    updateCountdowns();
+  }
+
+  function requestFix(server) {
+    if (!server) return;
+    if (state.busyServers[server] || state.pendingActions[server]) return;
+    var now = Date.now();
+    state.busyServers[server] = {
+      action: "fix",
+      startedAt: now,
+      expiresAt: now + FIX_TIMEOUT_MS
+    };
+    delete state.successes[server];
+    if (!send({ type: "fix", server: server })) {
+      delete state.busyServers[server];
+      setNotice("无法连接到 OpenIDEA 插件后端，诊断请求未发送。", "err");
+      renderList();
+      return;
+    }
+    renderList();
+    updateFoot();
+  }
+
+  function requestAction(server, action) {
+    if (!server || !action) return;
+    if (state.busyServers[server] || state.pendingActions[server]) return;
+    var now = Date.now();
+    state.pendingActions[server] = {
+      action: action,
+      startedAt: now,
+      expiresAt: now + ACTION_TIMEOUT_MS
+    };
+    if (!send({ type: "fix-action", server: server, action: action })) {
+      delete state.pendingActions[server];
+      setNotice("无法连接到 OpenIDEA 插件后端，操作未发送。", "err");
+      renderList();
+      return;
+    }
+    renderList();
+    updateFoot();
+  }
+
+  function onMessage(text) {
+    var msg;
+    try { msg = JSON.parse(text); } catch (_) { return; }
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "snapshot") {
+      applySnapshot(msg);
+    } else if (msg.type === "remediation") {
+      applyRemediation(msg);
+    } else if (msg.type === "action-result") {
+      applyActionResult(msg);
+    }
+  }
+
+  function expirePending(now) {
+    var changed = false;
+    Object.keys(state.busyServers).forEach(function (name) {
+      if (now >= state.busyServers[name].expiresAt) {
+        delete state.busyServers[name];
+        changed = true;
+        setNotice(name + " 的诊断请求超时，请稍后重试。", "err");
+      }
+    });
+    Object.keys(state.pendingActions).forEach(function (name) {
+      if (now >= state.pendingActions[name].expiresAt) {
+        delete state.pendingActions[name];
+        changed = true;
+        setNotice(name + " 的修复操作响应超时，请稍后重试。", "err");
+      }
+    });
+    if (state.busy && now - state.busyStarted > REFRESH_TIMEOUT_MS) {
+      state.busy = false;
+      state.busyStarted = 0;
+      $("refresh").disabled = false;
+      changed = true;
+    }
+    return changed;
+  }
+
+  function tick() {
+    var now = Date.now();
+    var changed = expirePending(now);
+
+    Object.keys(state.remediations).forEach(function (name) {
+      var rem = state.remediations[name];
+      if (rem && rem.status === "waiting" && rem.deadline && now >= rem.deadline) {
+        rem.status = "expired";
+        rem.deadline = 0;
+        changed = true;
+      }
+    });
+
+    if (changed) {
+      renderList();
+      updateFoot();
+    }
+    updateCountdowns();
+
+    if (state.notice && state.notice.tone === "ok" && now - state.notice.at > NOTICE_AUTO_HIDE_MS) {
+      state.notice = null;
+      renderNotice();
+    }
+
+    if (!$("auto").checked) return;
+    if (document.hidden) return;
+    if (state.busy || anyFixOrActionBusy()) return;
+    if (now - state.pointerAt < pollInterval() - 200) return;
+    requestRefresh(false);
+  }
+
+  $("refresh").onclick = function () { requestRefresh(true); };
+  $("retry").onclick = function () { requestRefresh(true); };
+  $("ready-recheck").onclick = function () { requestRefresh(true); };
+  $("open-permissions").onclick = function () {
+    if (send({ type: "open-permissions" })) {
+      setNotice("已请求打开 设置 → 插件 → MCP Status 权限设置。", "info");
+    } else {
+      setNotice("无法连接到 OpenIDEA 插件后端。", "err");
+    }
+  };
+  $("notice-close").onclick = function () { setNotice(null); };
+  $("auto").onchange = function () {
+    if (this.checked) tick();
+    updateFoot();
+  };
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) tick();
+  });
+
+  if (window.openidea && typeof window.openidea.onMessage === "function") {
+    window.openidea.onMessage(onMessage);
+  }
+
+  state.timer = setInterval(tick, 500);
+  // Draw defaults first, then ask the plugin for the first snapshot.
+  requestRefresh(true);
+})();
+</script>
+</body>
+</html>

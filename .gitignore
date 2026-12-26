@@ -1,0 +1,4 @@
+target/
+.openidea/
+*.log
+.DS_Store

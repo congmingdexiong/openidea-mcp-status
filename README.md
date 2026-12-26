@@ -1,0 +1,99 @@
+# MCP Status — OpenIDEA 插件
+
+在 OpenIDEA 右侧栏显示 **OpenCode 会话就绪状态（READY / 加载中 / 繁忙 / 未就绪）** 与 **MCP 服务器连接状态**，并提供失败诊断与一键修复引导。
+
+- 顶部横幅实时判断当前会话是否可以提问：`READY · 可以提问` / `LOADING · 正在加载配置…` / `BUSY · 当前会话正在回复中` / `NOT READY · OpenCode 服务未就绪`
+- 下方列出每个 MCP 服务器的连接状态、错误详情、修复步骤与自动刷新
+- 默认每 **10 分钟**自动检查一次；也可随时点「刷新」或「重检」立即检查
+
+## 前置条件
+
+| 依赖 | 说明 |
+| --- | --- |
+| OpenIDEA | `0.1.63` 及以上（插件 API `^1.26`） |
+| OpenCode | 已安装 `opencode` 并加入 `PATH`（[安装 OpenCode](https://opencode.ai/docs/)） |
+| Rust（仅重新编译时需要） | 已安装 `wasm32-wasip2` target；**直接安装不需要 Rust**，仓库已附带编译好的 `dist/plugin.wasm` |
+
+## 安装（最简单，一条命令）
+
+在 **Windows PowerShell** 中运行：
+
+```powershell
+irm https://raw.githubusercontent.com/congmingdexiong/openidea-mcp-status/main/install.ps1 | iex
+```
+
+脚本会自动：
+1. 把本仓库克隆到 `%USERPROFILE%\.config\openidea\plugins\mcp-status`
+2. 把该路径注册进 `%APPDATA%\ai.l0ng.openidea\plugins\links.json`（OpenIDEA 的「Linked 开发插件」机制）
+3. 提示你重启 OpenIDEA
+
+重启 OpenIDEA 后，打开右侧栏 **「MCP 状态」** 面板（或点击底部状态栏的 `MCP 状态`），首次会弹出权限确认：
+- 允许 `process:opencode`（用于运行 `opencode mcp list` 和只读 `opencode api GET ...`）
+- 允许 `project.read`（读取当前项目根目录配置）
+
+在弹窗中为 `opencode` 选择本机可执行文件（通常是 `opencode.CMD` 或 `node_modules\@opencode\cli\bin\opencode.exe`）即可。若当时点了取消，可在 **设置 → 插件 → MCP Status → 权限** 中重新授权。
+
+### 手动安装（等效步骤）
+
+1. 克隆仓库：
+   ```powershell
+   git clone https://github.com/congmingdexiong/openidea-mcp-status.git "$env:USERPROFILE\.config\openidea\plugins\mcp-status"
+   ```
+2. 编辑 `%APPDATA%\ai.l0ng.openidea\plugins\links.json`，把上面这个路径加入 `paths` 数组（用正斜杠），例如：
+   ```json
+   {
+     "paths": [
+       "C:/Users/<你的用户名>/.config/openidea/plugins/mcp-status"
+     ]
+   }
+   ```
+3. 重启 OpenIDEA，打开面板并按提示授权。
+
+### 卸载
+
+从 `links.json` 的 `paths` 中删除该路径，再删除克隆目录即可。
+
+## 就绪（READY）是如何判定的
+
+面板通过已授权的 `opencode` 执行以下只读命令综合判断，不需要额外权限：
+
+| 命令 | 作用 |
+| --- | --- |
+| `opencode api GET /api/info` | 后台服务是否存活 |
+| `opencode api GET /api/config` | 配置文件是否已加载完成 |
+| `opencode api GET /api/mcp` | 是否还有 MCP 处于 `pending`（初始化中） |
+| `opencode api GET /api/session/active` | 当前项目是否已有会话正在生成回复 |
+| `opencode mcp list` | 各 MCP 服务器连接状态与错误详情 |
+
+- 服务在线 + 配置加载完成 + 无 `pending` MCP + 会话空闲 → **READY · 可以提问**
+- 有 `pending` MCP 或配置尚未加载 → **LOADING**，此时先不要提问，避免配置未就绪导致报错
+- 有会话正在生成 → **BUSY**
+- 服务不可用 → **NOT READY**
+
+> 提示：某个 MCP 显示 `failed`（例如本机没启动 Chrome 扩展服务）不会阻塞 READY，只会作为提示列出，不影响正常提问。
+
+## 从源码重新编译（可选）
+
+仓库已附带 `dist/plugin.wasm`，一般无需编译。如需修改后重新构建：
+
+```powershell
+rustup target add wasm32-wasip2
+cargo test
+cargo build --release --target wasm32-wasip2
+Copy-Item target\wasm32-wasip2\release\openidea_plugin_mcp_status.wasm dist\plugin.wasm -Force
+```
+
+插件文件改动后 OpenIDEA 会自动热重载；若未生效，重启 OpenIDEA 即可。
+
+## 目录结构
+
+```
+plugin.toml            插件清单（ID、名称、权限、视图、状态栏）
+dist/plugin.wasm       预编译 WebAssembly 插件
+web/index.html         右侧栏面板 UI
+src/lib.rs             插件逻辑（Rust）
+Cargo.toml / Cargo.lock
+vendor/openidea-plugin OpenIDEA 插件 SDK
+icon.svg / icon_dark.svg / view.svg
+install.ps1            Windows 一键安装脚本
+```
