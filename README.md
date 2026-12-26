@@ -70,6 +70,8 @@ irm https://raw.githubusercontent.com/congmingdexiong/openidea-mcp-status/main/i
 
 插件不申请任何 `network:` 能力；所有命令参数均为固定字面量或经白名单校验的服务器名（不接受用户输入拼接），不会读取或外传 `GITHUB_PERSONAL_ACCESS_TOKEN` 等环境变量内容。
 
+**关于「搜索解决方法」按钮（唯一会打开外部网站的动作）**：仅当用户主动点击时，插件会在系统浏览器打开 `https://www.bing.com/search?q=...`。搜索词来自一组**固定的通用关键词**（例如 `opencode mcp server connection refused troubleshooting`），只根据粗略错误类别选择，**绝不包含** MCP 服务器名称、CLI 错误原文、私有 endpoint URL、令牌或任何本地配置。点击后插件会明确显示即将发送的关键词与目标网站（Bing）。插件本身不发送任何网络请求，也不读取浏览器内容。
+
 ## 就绪（READY）是如何判定的
 
 面板通过已授权的 `opencode` 执行以下只读命令综合判断，不需要额外权限：

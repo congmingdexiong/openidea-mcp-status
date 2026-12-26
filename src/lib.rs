@@ -1195,6 +1195,46 @@ fn restart_service(ctx: &Invocation) -> Result<(), String> {
     }
 }
 
+/// Returns one of a fixed set of static search queries based only on a coarse
+/// error category. Deliberately excludes server names, CLI error text, URLs,
+/// environment variables and any other local configuration, so clicking search
+/// cannot disclose private endpoint URLs or credentials to a third party.
+fn fixed_search_query(snapshot: &Snapshot, server: &str) -> &'static str {
+    let detail = snapshot
+        .servers
+        .iter()
+        .find(|entry| entry.name == server)
+        .map(|entry| entry.detail.to_ascii_lowercase())
+        .unwrap_or_default();
+    if detail.contains("econnrefused")
+        || detail.contains("unable to connect")
+        || detail.contains("failed to fetch")
+        || detail.contains("network")
+    {
+        "opencode mcp server connection refused troubleshooting"
+    } else if detail.contains("401")
+        || detail.contains("403")
+        || detail.contains("unauthorized")
+        || detail.contains("token")
+        || detail.contains("oauth")
+        || detail.contains("authentication")
+    {
+        "opencode mcp server authentication token troubleshooting"
+    } else if detail.contains("version negotiation")
+        || detail.contains("http")
+        || detail.contains("bad request")
+    {
+        "opencode mcp server http error troubleshooting"
+    } else if detail.contains("enoent")
+        || detail.contains("not found")
+        || detail.contains("command")
+    {
+        "opencode mcp local command not found troubleshooting"
+    } else {
+        "opencode mcp server setup troubleshooting"
+    }
+}
+
 fn percent_encode(text: &str) -> String {
     let mut out = String::new();
     for byte in text.as_bytes() {
@@ -1469,20 +1509,13 @@ fn handle_fix_action(
             ),
         },
         "search" => {
+            // Privacy: never put local diagnostics (server names, CLI error text,
+            // endpoint URLs, tokens) into an external search query. Use one of a
+            // small set of fixed, category-based queries and disclose the exact
+            // query and destination to the user before opening the browser.
             let snapshot = collect_snapshot(ctx);
-            let detail = snapshot
-                .servers
-                .iter()
-                .find(|entry| entry.name == server)
-                .map(|entry| short_detail_text(&entry.detail))
-                .unwrap_or_default();
-            let query = if detail.is_empty() {
-                format!("opencode mcp {server} 连接失败 解决方法")
-            } else {
-                format!("opencode mcp {server} 连接失败 {detail}")
-            };
-            let query = truncate(&query, 180);
-            let url = format!("{SEARCH_URL_BASE}{}", percent_encode(&query));
+            let query = fixed_search_query(&snapshot, server);
+            let url = format!("{SEARCH_URL_BASE}{}", percent_encode(query));
             match host::open_url(&url) {
                 Ok(()) => (
                     Some(snapshot),
@@ -1490,7 +1523,9 @@ fn handle_fix_action(
                         server,
                         action_id,
                         true,
-                        format!("已在浏览器搜索：{query}"),
+                        format!(
+                            "即将在浏览器打开 Bing 搜索「{query}」。仅发送这条固定关键词，不包含服务器名称、错误详情、URL 或任何本地配置。"
+                        ),
                         None,
                     ),
                 ),
@@ -2529,12 +2564,19 @@ mod tests {
             let url = host.opened_urls().last().cloned().unwrap();
             assert!(url.starts_with(SEARCH_URL_BASE));
             assert!(!url.contains(' '), "search query must be percent-encoded");
-            assert!(url.contains("chrome-mcp-server"));
-            assert!(url.contains("ECONNREFUSED"));
+            // Privacy: the URL must not contain local diagnostics.
+            assert!(!url.contains("chrome-mcp-server"), "server name must not leak");
+            assert!(!url.contains("ECONNREFUSED"), "CLI error text must not leak");
+            assert!(!url.to_ascii_lowercase().contains("127.0.0.1"), "URLs must not leak");
+            assert_eq!(
+                url,
+                format!("{SEARCH_URL_BASE}opencode%20mcp%20server%20connection%20refused%20troubleshooting")
+            );
             let result = msgs.last().unwrap();
             assert_eq!(result["type"], "action-result");
             assert_eq!(result["action"], "search");
             assert_eq!(result["ok"], true);
+            assert!(result["message"].as_str().unwrap().contains("不包含服务器名称"));
         }
 
         #[test]
