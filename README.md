@@ -1,5 +1,7 @@
 # MCP Status — OpenIDEA Plugin (OpenCode-only)
 
+English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
+
 **OpenCode-only plugin.** This plugin is built specifically for [OpenCode](https://opencode.ai/docs/): it queries the `opencode` CLI and its local service to report MCP connection status and session readiness. It does not read, manage, or monitor MCP servers for any other tool or agent, and it does nothing without OpenCode installed.
 
 In the OpenIDEA right sidebar, it shows **OpenCode session readiness (READY / loading / busy / not ready)** and the **connection status of each MCP server**, with failure diagnosis and one-click repair guidance.
@@ -20,7 +22,7 @@ In the OpenIDEA right sidebar, it shows **OpenCode session readiness (READY / lo
 
 ### From the marketplace (recommended)
 
-In OpenIDEA open **Settings → Plugins → Available**, search for `MCP Status` (ID: `congmingdexiong.mcp-status`, publisher: `congmingdexiong`) and click Install.
+In OpenIDEA open **Settings → Plugins → Available**, search for `mcp` or `MCP Status` (ID: `congmingdexiong.mcp-status`, publisher: `congmingdexiong`) and click Install.
 
 ### One-line install (PowerShell)
 
@@ -59,7 +61,7 @@ When prompted, pick your local `opencode` executable (usually `opencode.CMD` or 
 
 ### Uninstall
 
-Remove the path from `links.json`'s `paths` array and delete the cloned directory.
+Remove the path from `links.json`'s `paths` array and delete the cloned directory. If installed from the marketplace, uninstall it from **Settings → Plugins → Installed**.
 
 ## Permissions (why each capability is requested)
 
@@ -67,7 +69,7 @@ This plugin asks OpenIDEA for the following capabilities, all used only to displ
 
 | Capability | Purpose | Fixed commands it runs |
 | --- | --- | --- |
-| `process:opencode` | Read OpenCode MCP connection status and session readiness | `opencode mcp list`, `opencode api GET /api/info`, `/api/config`, `/api/mcp`, `/api/session/active`; additionally `opencode debug config`, `opencode reload`, `opencode service restart` only when you trigger a repair action, and `opencode mcp auth <server>` opened in the integrated terminal for you to complete authorization | 
+| `process:opencode` | Read OpenCode MCP connection status and session readiness | `opencode mcp list`, `opencode api GET /api/info`, `/api/config`, `/api/mcp`, `/api/session/active`; additionally `opencode debug config`, `opencode reload`, `opencode service restart` only when you trigger a repair action, and `opencode mcp auth <server>` opened in the integrated terminal for you to complete authorization |
 | `project.read` | Find the current project root path so commands run in that project directory and sessions can be matched per project | No file contents are read |
 
 > **About the "High risk" warning shown by OpenIDEA:** OpenIDEA labels every `process:<program>` capability as High risk with the fixed text "Run `<program>` — equivalent to running arbitrary code on this machine". That warning comes from the host for any plugin that launches an external program; it cannot be lowered by a plugin. This plugin only invokes the fixed `opencode` commands listed above, never arbitrary commands, and never writes to your project. Its source is public under the MIT license.
@@ -119,4 +121,7 @@ Cargo.toml / Cargo.lock
 vendor/openidea-plugin  OpenIDEA plugin SDK
 icon.svg / icon_dark.svg / view.svg
 install.ps1             Windows one-line installer
+README.md               English README (this file)
+README.zh-CN.md         Chinese README
+README.ja.md            Japanese README
 ```
