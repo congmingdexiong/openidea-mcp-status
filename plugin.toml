@@ -1,8 +1,8 @@
-id = "local.mcp-status"
+id = "congmingdexiong.mcp-status"
 name = "MCP Status"
 version = "0.1.0"
 description = "在右侧栏显示 OpenCode 会话就绪状态（READY / 加载中 / 繁忙）与 MCP 服务器连接状态，支持自动刷新与错误详情。"
-authors = ["local"]
+authors = ["congmingdexiong"]
 license = "MIT"
 change-notes = "0.1.0：显示 MCP 连接状态与修复建议；新增会话就绪检测，通过 OpenCode 只读 API 判断服务、配置与 MCP 初始化是否完成，就绪时在面板顶部显示 READY。"
 categories = ["tools", "ai"]

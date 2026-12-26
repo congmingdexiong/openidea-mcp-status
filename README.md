@@ -14,7 +14,13 @@
 | OpenCode | 已安装 `opencode` 并加入 `PATH`（[安装 OpenCode](https://opencode.ai/docs/)） |
 | Rust（仅重新编译时需要） | 已安装 `wasm32-wasip2` target；**直接安装不需要 Rust**，仓库已附带编译好的 `dist/plugin.wasm` |
 
-## 安装（最简单，一条命令）
+## 安装
+
+### 从插件市场（推荐，上架后可用）
+
+OpenIDEA 中打开 **设置 → 插件 → 可用**，搜索 `MCP Status`（ID：`congmingdexiong.mcp-status`），点击安装即可。
+
+### 一条命令安装（当前可用）
 
 在 **Windows PowerShell** 中运行：
 
@@ -52,6 +58,17 @@ irm https://raw.githubusercontent.com/congmingdexiong/openidea-mcp-status/main/i
 ### 卸载
 
 从 `links.json` 的 `paths` 中删除该路径，再删除克隆目录即可。
+
+## 权限说明（为什么需要这些能力）
+
+本插件向 OpenIDEA 申请以下能力，均用于显示 OpenCode 状态，无网络访问、无文件写入、无凭据读取：
+
+| 能力 | 用途 | 执行的固定命令 |
+| --- | --- | --- |
+| `process:opencode` | 读取 OpenCode MCP 连接状态与会话就绪状态 | `opencode mcp list`、`opencode api GET /api/info`、`/api/config`、`/api/mcp`、`/api/session/active`；仅在用户点击「帮我连接」等修复操作时额外运行 `opencode debug config`、`opencode reload`、`opencode mcp auth` |
+| `project.read` | 确定当前项目根目录，以便在项目上下文里运行上述只读命令，读取项目级 OpenCode 配置 | 无直接文件读取 |
+
+插件不申请任何 `network:` 能力；所有命令参数均为固定字面量或经白名单校验的服务器名（不接受用户输入拼接），不会读取或外传 `GITHUB_PERSONAL_ACCESS_TOKEN` 等环境变量内容。
 
 ## 就绪（READY）是如何判定的
 
