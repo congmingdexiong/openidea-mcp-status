@@ -1,10 +1,10 @@
 id = "congmingdexiong.mcp-status"
 name = "MCP Status"
-version = "0.1.1"
-description = "在右侧栏显示 OpenCode 会话就绪状态（READY / 加载中 / 繁忙）与 MCP 服务器连接状态，支持自动刷新与错误详情。"
+version = "0.1.2"
+description = "OpenCode 专用：在右侧栏显示 OpenCode 会话就绪状态（READY / 加载中 / 繁忙）与 MCP 服务器连接状态，支持自动刷新与错误详情。"
 authors = ["congmingdexiong"]
 license = "MIT"
-change-notes = "0.1.1：搜索解决方法改为仅使用固定通用关键词，不再向外部搜索引擎发送服务器名称或 CLI 错误详情。0.1.0：显示 MCP 连接状态与修复建议；新增会话就绪检测。"
+change-notes = "0.1.2：权限说明更准确地描述实际执行的命令与数据范围；README 改为英文并明确本插件仅适用于 OpenCode。0.1.1：搜索解决方法改为仅使用固定通用关键词，不再向外部搜索引擎发送服务器名称或 CLI 错误详情。0.1.0：显示 MCP 连接状态与修复建议；新增会话就绪检测。"
 categories = ["tools", "ai"]
 icon = "icon.svg"
 icon-dark = "icon_dark.svg"
@@ -16,8 +16,8 @@ activation = ["on-view:mcp-status"]
 required = ["process:opencode", "project.read"]
 
 [capabilities.reasons]
-"process:opencode" = "运行只读命令 `opencode mcp list` 与 `opencode api GET /api/info`、`/api/config`、`/api/mcp`、`/api/session/active`，读取 MCP 连接状态与当前会话就绪状态；以及修复诊断时运行 `opencode debug config` / `opencode reload`。"
-"project.read" = "在当前项目根目录运行上述命令，以便读取项目级 OpenCode MCP 配置与会话状态。"
+"process:opencode" = "只运行 OpenCode 自己的只读查询命令：`opencode mcp list`、`opencode debug config`、`opencode api GET /api/info`、`/api/config`、`/api/mcp`、`/api/session/active`；修复连接时运行 `opencode reload` 或 `opencode service restart`，重新认证时在集成终端打开 `opencode mcp auth <server>` 由你手动完成授权。不会运行其他程序，不会修改项目文件，不会联网上传任何数据。源码公开：github.com/congmingdexiong/openidea-mcp-status（MIT）。"
+"project.read" = "只读取当前项目的根目录路径，用于把上述命令的工作目录设为该项目并按项目匹配 OpenCode 会话；不读取项目内的文件内容。"
 
 [[contributes.commands]]
 id = "refresh"
