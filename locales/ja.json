@@ -1,0 +1,12 @@
+{
+  "OpenCode-only: shows OpenCode session readiness (READY / loading / busy) and MCP server connection status in the right sidebar, with auto-refresh and error details.": "OpenCode 専用：右サイドバーに OpenCode セッションの準備状態（READY / 読み込み中 / ビジー）と MCP サーバーの接続状態を表示し、自動更新とエラー詳細に対応します。",
+  "0.2.0: Panel UI and marketplace description in Chinese, English and Japanese; the language selector remembers your choice. 0.1.2: Clearer permission explanations; README in three languages. 0.1.1: Fixed search keywords.": "0.2.0：パネル UI とマーケットプレイスの説明を中国語・英語・日本語に対応。言語の選択は記憶されます。0.1.2：権限の説明をより明確化し、README を 3 言語で提供。0.1.1：検索キーワードを固定の汎用語に変更。",
+  "Reads only the current project's root path, used as the working directory for the commands above and to match the OpenCode session per project; it does not read file contents.": "現在のプロジェクトのルートパスのみを読み取り、上記コマンドの作業ディレクトリをそのプロジェクトに設定してプロジェクト単位で OpenCode セッションを照合します。プロジェクト内のファイル内容は読み取りません。",
+  "Remembers the panel language you choose (中文 / English / 日本語).": "パネルで選択した表示言語（中文 / English / 日本語）を記憶します。",
+  "MCP: Refresh status": "MCP: ステータスを更新",
+  "MCP: Show status panel": "MCP: ステータス パネルを表示",
+  "MCP: Open permission settings": "MCP: 権限設定を開く",
+  "MCP Status": "MCP ステータス",
+  "Click to open the MCP status panel in the right sidebar": "クリックして右サイドバーの MCP ステータス パネルを開く",
+  "Runs only OpenCode's read-only queries: `opencode mcp list`, `opencode debug config`, `opencode api GET /api/info|/api/config|/api/mcp|/api/session/active`; repairs use `opencode reload` or `opencode service restart`; re-auth opens `opencode mcp auth <server>` in the terminal. Runs no other program, changes no files, uploads no data. Source: github.com/congmingdexiong/openidea-mcp-status (MIT).": "OpenCode 自身の読み取り専用クエリのみ実行します：`opencode mcp list`、`opencode debug config`、`opencode api GET /api/info|/api/config|/api/mcp|/api/session/active`。修復時は `opencode reload` または `opencode service restart`、再認証時はターミナルで `opencode mcp auth <server>` を開きます。他のプログラム実行・ファイル変更・データ送信はしません。ソース：github.com/congmingdexiong/openidea-mcp-status（MIT）。"
+}

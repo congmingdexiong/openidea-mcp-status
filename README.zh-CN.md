@@ -9,6 +9,7 @@
 - 顶部横幅实时判断当前会话是否可以提问：`READY · 可以提问` / `LOADING · 正在加载配置…` / `BUSY · 当前会话正在回复中` / `NOT READY · OpenCode 服务未就绪`
 - 下方列出每个 MCP 服务器的连接状态、错误详情、修复步骤与自动刷新
 - 默认每 **10 分钟**自动检查一次；也可随时点「刷新」或「重检」立即检查
+- 面板界面支持**中文、英语、日语**：在面板顶部切换显示语言，选择会自动记住并在下次打开时沿用，之后可随时再次切换
 
 ## 前置条件
 
@@ -65,12 +66,13 @@ irm https://raw.githubusercontent.com/congmingdexiong/openidea-mcp-status/main/i
 
 ## 权限说明（为什么需要这些能力）
 
-本插件向 OpenIDEA 申请以下能力，均用于显示 OpenCode 状态，无网络访问、无文件写入、无凭据读取：
+本插件向 OpenIDEA 申请以下能力，均用于显示 OpenCode 状态与记住语言选择，无网络访问、无文件写入、无凭据读取：
 
 | 能力 | 用途 | 执行的固定命令 |
 | --- | --- | --- |
 | `process:opencode` | 读取 OpenCode MCP 连接状态与会话就绪状态 | `opencode mcp list`、`opencode debug config`、`opencode api GET /api/info`、`/api/config`、`/api/mcp`、`/api/session/active`；仅在用户点击修复操作时运行 `opencode reload` 或 `opencode service restart`，重新认证时在集成终端打开 `opencode mcp auth <server>` 由用户手动完成授权 |
 | `project.read` | 读取当前项目根目录路径，用于把上述命令的工作目录设为该项目并按项目匹配 OpenCode 会话 | 不读取项目内的文件内容 |
+| `storage` | 记住你在面板里选择的显示语言（中文 / English / 日本語） | 无 |
 
 > **关于 OpenIDEA 显示的「高风险」警告：** OpenIDEA 对所有 `process:<程序>` 能力统一标为高风险，并固定显示「运行 `<程序>` — 等同于在此计算机上运行任意代码」。这是宿主针对任何会启动外部程序的插件给出的固定提示，插件本身无法调低该等级。本插件只调用上面列出的固定 `opencode` 命令，不会执行任意命令，也不会写入项目文件。源码在 MIT 协议下公开。
 

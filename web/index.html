@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MCP 状态</title>
+<title>MCP Status</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -453,6 +453,15 @@
     text-overflow: ellipsis;
   }
   .muted { color: var(--fg-muted); }
+  .bar select {
+    font: inherit;
+    color: var(--fg);
+    background: var(--input);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 2px 4px;
+    max-width: 96px;
+  }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -460,7 +469,12 @@
   <div class="bar">
     <button id="refresh" title="立即刷新 MCP 状态">刷新</button>
     <span class="grow"></span>
-    <label class="muted" id="auto-label" title="自动刷新 MCP 状态"><input id="auto" type="checkbox" checked> 自动</label>
+    <select id="lang" title="语言 / Language / 言語">
+      <option value="zh">中文</option>
+      <option value="en">English</option>
+      <option value="ja">日本語</option>
+    </select>
+    <label class="muted" id="auto-label" title="自动刷新 MCP 状态"><input id="auto" type="checkbox" checked> <span id="auto-text">自动</span></label>
   </div>
   <div class="ready-banner" id="ready-banner" hidden>
     <span class="ready-indicator"></span>
@@ -471,14 +485,14 @@
     <button class="ready-retry" id="ready-recheck" type="button" title="重新检测会话就绪状态">重检</button>
   </div>
   <div class="summary" id="summary">
-    <span class="muted">正在读取…</span>
+    <span class="muted" id="summary-loading">正在读取…</span>
   </div>
   <div class="notice" id="notice" hidden>
     <span class="notice-text" id="notice-text"></span>
     <button id="notice-close" type="button" title="关闭提示" aria-label="关闭提示">×</button>
   </div>
   <div class="list-wrap" id="list-wrap">
-    <div class="loading" id="loading"><span class="spin"></span>正在读取 MCP 状态…</div>
+    <div class="loading" id="loading"><span class="spin"></span><span id="loading-text">正在读取 MCP 状态…</span></div>
     <div class="error-box" id="error" hidden>
       <div class="error-title" id="error-title"></div>
       <div class="error-hint" id="error-hint"></div>
@@ -490,11 +504,11 @@
     <div class="list" id="list" hidden></div>
     <div class="empty" id="empty" hidden></div>
     <details class="raw" id="raw" hidden>
-      <summary>查看原始输出（opencode mcp list）</summary>
+      <summary id="raw-summary">查看原始输出（opencode mcp list）</summary>
       <pre id="raw-text"></pre>
     </details>
   </div>
-  <div class="foot" id="foot">尚未刷新</div>
+  <div class="foot" id="foot"></div>
 
 <script>
 (function () {
@@ -505,6 +519,190 @@
   var FIX_TIMEOUT_MS = 60000;
   var ACTION_TIMEOUT_MS = 60000;
   var NOTICE_AUTO_HIDE_MS = 8000;
+  var LANG_KEY = "mcpStatusLang";
+
+  var I18N = {
+    zh: {
+      pageTitle: "MCP 状态",
+      refreshTitle: "立即刷新 MCP 状态", refresh: "刷新",
+      autoTitle: "自动刷新 MCP 状态", auto: "自动",
+      langTitle: "语言", recheckTitle: "重新检测会话就绪状态", recheck: "重检",
+      loadingSummary: "正在读取…", loadingMcp: "正在读取 MCP 状态…",
+      openPermissions: "打开权限设置", retry: "重试",
+      rawSummary: "查看原始输出（opencode mcp list）", closeNotice: "关闭提示",
+      footIdle: "尚未刷新", footRefreshing: "正在刷新…",
+      footUpdated: "更新于 {1}", footFailed: "刷新失败 · {1}",
+      footAuto: " · 每 10 分钟自动检查", footPaused: " · 自动刷新已暂停",
+      footBusyFix: "正在处理修复操作，请稍候…",
+      state_connected: "已连接", state_failed: "连接失败", state_auth: "需要认证",
+      state_disabled: "已禁用", state_pending: "连接中", state_unknown: "状态未知",
+      copy: "复制", copied: "已复制", copyFailed: "复制失败", copying: "复制中…", copyCommand: "复制命令",
+      backendErr: "无法连接到 OpenIDEA 插件后端。",
+      backendErrHint: "请确认插件已启用并重新打开此面板。",
+      summaryCantRead: "无法读取 MCP 状态", summaryConnected: "已连接 ",
+      pillConnected: "{1} 已连接", pillFailed: "{1} 失败", pillOther: "{1} 其他",
+      countdown: "（剩余 {1} 秒）",
+      waitNote: "正在等待状态更新，请稍候…",
+      waitTimeout: "等待超时，请按步骤检查后点击「重新检测」。",
+      diagnosingTitle: "正在诊断并寻找连接方法…", diagnosing: "正在诊断…",
+      rediagnose: "重新诊断", viewEnable: "查看启用方法", helpConnect: "帮我连接",
+      enableTitle: "查看如何启用这个 MCP 服务器",
+      diagnoseTitle: "诊断失败原因并提供连接这个 MCP 的方法",
+      connectedTitle: "已连接成功", connectedSummary: "{1} 已连接，MCP 服务可以正常使用。",
+      waitingTitle: "正在等待状态更新…", expiredTitle: "等待超时", guidanceTitle: "修复建议",
+      timeoutRetry: "等待超时，请按步骤检查后重试。",
+      unnamed: "(未命名)", orphanStatus: "诊断建议", configFile: "配置文件：",
+      readFailed: "读取 MCP 状态失败",
+      emptyText: "未配置任何 MCP 服务器。在 OpenCode 配置中添加 MCP 后，这里会自动显示连接状态和修复方法。",
+      connectedNotice: "{1} 已连接成功！",
+      actionWaitTitle: "正在等待状态更新…",
+      actionTimeoutNote: "等待超时，请点击「重新检测」。",
+      actionRecheck: "重新检测",
+      opComplete: "操作完成。", opFailed: "操作失败。",
+      fixNotSent: "无法连接到 OpenIDEA 插件后端，诊断请求未发送。",
+      actionNotSent: "无法连接到 OpenIDEA 插件后端，操作未发送。",
+      fixTimeout: "{1} 的诊断请求超时，请稍后重试。",
+      actionTimeout: "{1} 的修复操作响应超时，请稍后重试。",
+      permissionsNotice: "已请求打开 设置 → 插件 → MCP Status 权限设置。"
+    },
+    en: {
+      pageTitle: "MCP Status",
+      refreshTitle: "Refresh MCP status now", refresh: "Refresh",
+      autoTitle: "Automatically refresh MCP status", auto: "Auto",
+      langTitle: "Language", recheckTitle: "Re-check session readiness", recheck: "Re-check",
+      loadingSummary: "Reading…", loadingMcp: "Reading MCP status…",
+      openPermissions: "Open permission settings", retry: "Retry",
+      rawSummary: "View raw output (opencode mcp list)", closeNotice: "Close notice",
+      footIdle: "Not refreshed yet", footRefreshing: "Refreshing…",
+      footUpdated: "Updated at {1}", footFailed: "Refresh failed · {1}",
+      footAuto: " · Auto check every 10 minutes", footPaused: " · Auto refresh paused",
+      footBusyFix: "Processing repair action, please wait…",
+      state_connected: "Connected", state_failed: "Connection failed", state_auth: "Auth required",
+      state_disabled: "Disabled", state_pending: "Connecting", state_unknown: "Unknown",
+      copy: "Copy", copied: "Copied", copyFailed: "Copy failed", copying: "Copying…", copyCommand: "Copy command",
+      backendErr: "Cannot connect to the OpenIDEA plugin backend.",
+      backendErrHint: "Make sure the plugin is enabled and reopen this panel.",
+      summaryCantRead: "Cannot read MCP status", summaryConnected: "Connected ",
+      pillConnected: "{1} connected", pillFailed: "{1} failed", pillOther: "{1} other",
+      countdown: "({1} s left)",
+      waitNote: "Waiting for the status update, please wait…",
+      waitTimeout: "Timed out; follow the steps above and click \"Re-check\".",
+      diagnosingTitle: "Diagnosing and looking for a way to connect…", diagnosing: "Diagnosing…",
+      rediagnose: "Diagnose again", viewEnable: "How to enable", helpConnect: "Help me connect",
+      enableTitle: "See how to enable this MCP server",
+      diagnoseTitle: "Diagnose the failure and show how to connect this MCP",
+      connectedTitle: "Connected successfully", connectedSummary: "{1} is connected; the MCP service works normally.",
+      waitingTitle: "Waiting for the status update…", expiredTitle: "Timed out", guidanceTitle: "Repair suggestions",
+      timeoutRetry: "Timed out; follow the steps above and try again.",
+      unnamed: "(unnamed)", orphanStatus: "Diagnosis", configFile: "Config file:",
+      readFailed: "Failed to read MCP status",
+      emptyText: "No MCP servers are configured. Add MCP servers in the OpenCode configuration and their connection status and repair steps will appear here automatically.",
+      connectedNotice: "{1} connected successfully!",
+      actionWaitTitle: "Waiting for the status update…",
+      actionTimeoutNote: "Timed out; click \"Re-check\".",
+      actionRecheck: "Re-check",
+      opComplete: "Done.", opFailed: "Failed.",
+      fixNotSent: "Cannot connect to the OpenIDEA plugin backend; the diagnosis request was not sent.",
+      actionNotSent: "Cannot connect to the OpenIDEA plugin backend; the action was not sent.",
+      fixTimeout: "The diagnosis request for {1} timed out; try again later.",
+      actionTimeout: "The repair action for {1} timed out; try again later.",
+      permissionsNotice: "Requested to open Settings → Plugins → MCP Status permissions."
+    },
+    ja: {
+      pageTitle: "MCP ステータス",
+      refreshTitle: "MCP の状態を今すぐ更新", refresh: "更新",
+      autoTitle: "MCP の状態を自動更新", auto: "自動",
+      langTitle: "言語", recheckTitle: "セッションの準備状態を再チェック", recheck: "再チェック",
+      loadingSummary: "読み取り中…", loadingMcp: "MCP の状態を読み取り中…",
+      openPermissions: "権限設定を開く", retry: "再試行",
+      rawSummary: "生の出力を表示（opencode mcp list）", closeNotice: "通知を閉じる",
+      footIdle: "まだ更新されていません", footRefreshing: "更新中…",
+      footUpdated: "更新時刻 {1}", footFailed: "更新に失敗 · {1}",
+      footAuto: " · 10 分ごとに自動チェック", footPaused: " · 自動更新は一時停止中",
+      footBusyFix: "修復操作を処理中です。しばらくお待ちください…",
+      state_connected: "接続済み", state_failed: "接続失敗", state_auth: "認証が必要",
+      state_disabled: "無効", state_pending: "接続中", state_unknown: "状態不明",
+      copy: "コピー", copied: "コピーしました", copyFailed: "コピーに失敗しました", copying: "コピー中…", copyCommand: "コマンドをコピー",
+      backendErr: "OpenIDEA プラグイン バックエンドに接続できません。",
+      backendErrHint: "プラグインが有効になっていることを確認し、このパネルを開き直してください。",
+      summaryCantRead: "MCP の状態を読み取れません", summaryConnected: "接続済み ",
+      pillConnected: "{1} 接続済み", pillFailed: "{1} 失敗", pillOther: "{1} その他",
+      countdown: "（残り {1} 秒）",
+      waitNote: "状態の更新を待っています。しばらくお待ちください…",
+      waitTimeout: "タイムアウトしました。手順に従って確認し、「再チェック」をクリックしてください。",
+      diagnosingTitle: "診断して接続方法を探しています…", diagnosing: "診断中…",
+      rediagnose: "再診断", viewEnable: "有効にする方法", helpConnect: "接続を手伝う",
+      enableTitle: "この MCP サーバーを有効にする方法を見る",
+      diagnoseTitle: "失敗の原因を診断し、この MCP に接続する方法を表示",
+      connectedTitle: "接続に成功しました", connectedSummary: "{1} は接続されました。MCP サービスは正常に利用できます。",
+      waitingTitle: "状態の更新を待っています…", expiredTitle: "タイムアウト", guidanceTitle: "修復の提案",
+      timeoutRetry: "タイムアウトしました。手順に従って確認してから再試行してください。",
+      unnamed: "(無名)", orphanStatus: "診断の提案", configFile: "設定ファイル：",
+      readFailed: "MCP の状態の読み取りに失敗しました",
+      emptyText: "MCP サーバーが設定されていません。OpenCode の設定に MCP を追加すると、ここに接続状態と修復方法が自動で表示されます。",
+      connectedNotice: "{1} は接続に成功しました！",
+      actionWaitTitle: "状態の更新を待っています…",
+      actionTimeoutNote: "タイムアウトしました。「再チェック」をクリックしてください。",
+      actionRecheck: "再チェック",
+      opComplete: "完了しました。", opFailed: "失敗しました。",
+      fixNotSent: "OpenIDEA プラグイン バックエンドに接続できないため、診断リクエストは送信されませんでした。",
+      actionNotSent: "OpenIDEA プラグイン バックエンドに接続できないため、操作は送信されませんでした。",
+      fixTimeout: "{1} の診断リクエストがタイムアウトしました。後で再試行してください。",
+      actionTimeout: "{1} の修復操作の応答がタイムアウトしました。後で再試行してください。",
+      permissionsNotice: "設定 → プラグイン → MCP Status の権限設定を開くよう要求しました。"
+    }
+  };
+
+  var currentLang = "zh";
+  var langReady = false;
+
+  function t(key, v1, v2) {
+    var table = I18N[currentLang] || I18N.zh;
+    var text = Object.prototype.hasOwnProperty.call(table, key) ? table[key] : (I18N.en[key] || key);
+    if (v1 !== undefined) text = text.replace(/\{1\}/g, String(v1));
+    if (v2 !== undefined) text = text.replace(/\{2\}/g, String(v2));
+    return text;
+  }
+
+  function localeTag() {
+    if (currentLang === "zh") return "zh-CN";
+    if (currentLang === "ja") return "ja-JP";
+    return "en-US";
+  }
+
+  function saveLang(code) {
+    try { localStorage.setItem(LANG_KEY, code); } catch (_) {}
+  }
+
+  function loadLang() {
+    try {
+      var saved = localStorage.getItem(LANG_KEY);
+      if (saved && I18N[saved]) return saved;
+    } catch (_) {}
+    return "";
+  }
+
+  function applyStaticTexts() {
+    document.title = t("pageTitle");
+    document.documentElement.lang = currentLang === "zh" ? "zh-CN" : currentLang;
+    $("refresh").textContent = t("refresh");
+    $("refresh").title = t("refreshTitle");
+    $("auto-text").textContent = t("auto");
+    $("auto-label").title = t("autoTitle");
+    $("lang").title = t("langTitle");
+    $("ready-recheck").textContent = t("recheck");
+    $("ready-recheck").title = t("recheckTitle");
+    var sl = $("summary-loading");
+    if (sl) sl.textContent = t("loadingSummary");
+    $("loading-text").textContent = t("loadingMcp");
+    $("open-permissions").textContent = t("openPermissions");
+    $("retry").textContent = t("retry");
+    $("raw-summary").textContent = t("rawSummary");
+    $("notice-close").title = t("closeNotice");
+    $("notice-close").setAttribute("aria-label", t("closeNotice"));
+    $("lang").value = currentLang;
+    updateFoot();
+  }
 
   var state = {
     busy: false,
@@ -538,14 +736,11 @@
   var noticeEl = $("notice");
   var noticeTextEl = $("notice-text");
 
-  var STATE_LABELS = {
-    connected: "已连接",
-    failed: "连接失败",
-    auth: "需要认证",
-    disabled: "已禁用",
-    pending: "连接中",
-    unknown: "状态未知"
-  };
+  function stateLabel(st) {
+    var key = "state_" + st;
+    if (I18N[currentLang] && Object.prototype.hasOwnProperty.call(I18N[currentLang], key)) return t(key);
+    return t("state_unknown");
+  }
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -557,6 +752,7 @@
   function send(obj) {
     try {
       if (window.openidea && typeof window.openidea.postMessage === "function") {
+        if (langReady && obj && obj.lang === undefined) obj.lang = currentLang;
         window.openidea.postMessage(JSON.stringify(obj));
         return true;
       }
@@ -583,16 +779,17 @@
 
   function updateFoot() {
     if (state.busy) {
-      footEl.textContent = "正在刷新…";
+      footEl.textContent = t("footRefreshing");
       return;
     }
     if (!state.lastSnapshot) {
-      footEl.textContent = "尚未刷新";
+      footEl.textContent = t("footIdle");
       return;
     }
-    var time = new Date(state.lastSnapshot).toLocaleTimeString("zh-CN", { hour12: false });
-    var suffix = $("auto").checked ? " · 每 10 分钟自动检查" : " · 自动刷新已暂停";
-    footEl.textContent = (state.lastOk ? "更新于 " : "刷新失败 · ") + time + suffix;
+    var time = new Date(state.lastSnapshot).toLocaleTimeString(localeTag(), { hour12: false });
+    var head = state.lastOk ? t("footUpdated", time) : t("footFailed", time);
+    var suffix = $("auto").checked ? t("footAuto") : t("footPaused");
+    footEl.textContent = head + suffix;
   }
 
   function renderReadiness(snap) {
@@ -668,10 +865,10 @@
   }
 
   function copyText(text, button) {
-    var original = button.getAttribute("data-label") || button.textContent || "复制";
+    var original = button.getAttribute("data-label") || button.textContent || t("copy");
     button.setAttribute("data-label", original);
     var finish = function (ok) {
-      button.textContent = ok ? "已复制" : "复制失败";
+      button.textContent = ok ? t("copied") : t("copyFailed");
       button.disabled = false;
       setTimeout(function () {
         if (button.parentNode) button.textContent = original;
@@ -681,7 +878,7 @@
     var fallback = function () { finish(fallbackCopy(text)); };
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        button.textContent = "复制中…";
+        button.textContent = t("copying");
         button.disabled = true;
         navigator.clipboard.writeText(text).then(function () { finish(true); }, fallback);
       } else {
@@ -695,7 +892,7 @@
   function requestRefresh(manual) {
     if (state.busy) return;
     if (anyFixOrActionBusy()) {
-      if (manual) footEl.textContent = "正在处理修复操作，请稍候…";
+      if (manual) footEl.textContent = t("footBusyFix");
       return;
     }
     state.busy = true;
@@ -708,7 +905,7 @@
       emptyEl.hidden = true;
       listEl.hidden = true;
     } else {
-      footEl.textContent = "正在刷新…";
+      footEl.textContent = t("footRefreshing");
     }
     if (!send({ type: "refresh" })) {
       state.busy = false;
@@ -717,8 +914,8 @@
       $("refresh").disabled = false;
       loadingEl.hidden = true;
       showError({
-        error: "无法连接到 OpenIDEA 插件后端。",
-        hint: "请确认插件已启用并重新打开此面板。"
+        error: t("backendErr"),
+        hint: t("backendErrHint")
       }, "");
       updateFoot();
     }
@@ -740,7 +937,7 @@
   function renderSummary(snap) {
     summaryEl.textContent = "";
     if (!snap || !snap.ok) {
-      summaryEl.appendChild(el("span", "muted", "无法读取 MCP 状态"));
+      summaryEl.appendChild(el("span", "muted", t("summaryCantRead")));
       return;
     }
     var total = Number(snap.total || 0);
@@ -749,22 +946,22 @@
     var other = Number(snap.other || 0);
 
     var main = document.createElement("span");
-    main.appendChild(document.createTextNode("已连接 "));
+    main.appendChild(document.createTextNode(t("summaryConnected")));
     main.appendChild(el("b", null, String(connected)));
     main.appendChild(document.createTextNode(" / " + total));
     summaryEl.appendChild(main);
 
     if (total > 0) {
-      summaryEl.appendChild(makePill(connected + " 已连接", "connected"));
-      if (failed > 0) summaryEl.appendChild(makePill(failed + " 失败", "failed"));
-      if (other > 0) summaryEl.appendChild(makePill(other + " 其他", "other"));
+      summaryEl.appendChild(makePill(t("pillConnected", connected), "connected"));
+      if (failed > 0) summaryEl.appendChild(makePill(t("pillFailed", failed), "failed"));
+      if (other > 0) summaryEl.appendChild(makePill(t("pillOther", other), "other"));
     }
   }
 
   function countdownText(rem) {
     if (!rem.deadline) return "";
     var sec = Math.max(0, Math.ceil((rem.deadline - Date.now()) / 1000));
-    return "（剩余 " + sec + " 秒）";
+    return t("countdown", sec);
   }
 
   function updateCountdowns() {
@@ -812,9 +1009,9 @@
       if (!(wait > 0)) wait = 30;
       rem.waitSeconds = wait;
       rem.deadline = Date.now() + wait * 1000;
-      if (!rem.note) rem.note = "正在等待状态更新，请稍候…";
+      if (!rem.note) rem.note = t("waitNote");
       if (!rem.timeoutNote) {
-        rem.timeoutNote = "等待超时，请按步骤检查后点击「重新检测」。";
+        rem.timeoutNote = t("waitTimeout");
       }
     }
     return rem;
@@ -828,21 +1025,21 @@
     var pending = state.pendingActions[name];
     if (busy) {
       btn.disabled = true;
-      btn.title = "正在诊断并寻找连接方法…";
+      btn.title = t("diagnosingTitle");
       btn.appendChild(el("span", "spin mini"));
-      btn.appendChild(document.createTextNode(" 正在诊断…"));
+      btn.appendChild(document.createTextNode(" " + t("diagnosing")));
     } else {
       var label = state.remediations[name]
-        ? "重新诊断"
-        : (st === "disabled" ? "查看启用方法" : "帮我连接");
+        ? t("rediagnose")
+        : (st === "disabled" ? t("viewEnable") : t("helpConnect"));
       btn.textContent = label;
       if (pending) {
         btn.disabled = true;
-        btn.title = "正在处理修复操作，请稍候…";
+        btn.title = t("footBusyFix");
       } else {
         btn.title = st === "disabled"
-          ? "查看如何启用这个 MCP 服务器"
-          : "诊断失败原因并提供连接这个 MCP 的方法";
+          ? t("enableTitle")
+          : t("diagnoseTitle");
         btn.onclick = function () { requestFix(name); };
       }
     }
@@ -854,12 +1051,12 @@
     var box = el("div", "rem rem-success");
     var title = el("div", "rem-title");
     title.appendChild(el("span", null, "✓"));
-    title.appendChild(document.createTextNode(success && success.title ? success.title : "已连接成功"));
+    title.appendChild(document.createTextNode(success && success.title ? success.title : t("connectedTitle")));
     box.appendChild(title);
     var summary = el("div", "rem-summary");
     summary.textContent = success && success.summary
       ? success.summary
-      : (name + " 已连接，MCP 服务可以正常使用。");
+      : t("connectedSummary", name);
     box.appendChild(summary);
     return box;
   }
@@ -871,11 +1068,11 @@
     var titleRow = el("div", "rem-title");
     if (status === "waiting") {
       titleRow.appendChild(el("span", "spin mini"));
-      titleRow.appendChild(document.createTextNode(rem.title || "正在等待状态更新…"));
+      titleRow.appendChild(document.createTextNode(rem.title || t("waitingTitle")));
     } else if (status === "expired") {
-      titleRow.appendChild(document.createTextNode(rem.title || "等待超时"));
+      titleRow.appendChild(document.createTextNode(rem.title || t("expiredTitle")));
     } else {
-      titleRow.appendChild(document.createTextNode(rem.title || "修复建议"));
+      titleRow.appendChild(document.createTextNode(rem.title || t("guidanceTitle")));
     }
     box.appendChild(titleRow);
 
@@ -889,7 +1086,7 @@
       var wait = el("div", "rem-wait");
       wait.appendChild(el("span", "spin mini"));
       var waitNote = el("span");
-      appendInlineText(waitNote, rem.note || "正在等待状态更新，请稍候…");
+      appendInlineText(waitNote, rem.note || t("waitNote"));
       wait.appendChild(waitNote);
       var countdown = el("span", "rem-countdown");
       countdown.setAttribute("data-countdown", name);
@@ -898,7 +1095,7 @@
       box.appendChild(wait);
     } else if (status === "expired") {
       var timeout = el("div", "rem-timeout");
-      appendInlineText(timeout, rem.timeoutNote || "等待超时，请按步骤检查后重试。");
+      appendInlineText(timeout, rem.timeoutNote || t("timeoutRetry"));
       box.appendChild(timeout);
     } else if (rem.note) {
       var note = el("div", "rem-note" + (status === "failed" ? " rem-note-err" : ""));
@@ -921,8 +1118,8 @@
       cmdRow.appendChild(el("code", "cmd-text", rem.command));
       var copyBtn = el("button", "copy-btn");
       copyBtn.type = "button";
-      copyBtn.textContent = "复制";
-      copyBtn.title = "复制命令";
+      copyBtn.textContent = t("copy");
+      copyBtn.title = t("copyCommand");
       copyBtn.onclick = function () { copyText(rem.command, copyBtn); };
       cmdRow.appendChild(copyBtn);
       box.appendChild(cmdRow);
@@ -930,7 +1127,7 @@
 
     if (rem.configPath) {
       var cfgRow = el("div", "rem-config");
-      cfgRow.appendChild(el("span", "muted", "配置文件："));
+      cfgRow.appendChild(el("span", "muted", t("configFile")));
       cfgRow.appendChild(el("code", null, rem.configPath));
       box.appendChild(cfgRow);
     }
@@ -969,11 +1166,11 @@
     var head = el("div", "card-head");
     head.appendChild(el("span", "dot " + cls));
 
-    var nameEl = el("span", "card-name", name || "(未命名)");
+    var nameEl = el("span", "card-name", name || t("unnamed"));
     nameEl.title = name;
     head.appendChild(nameEl);
 
-    var status = el("span", "status " + cls, STATE_LABELS[st] || STATE_LABELS.unknown);
+    var status = el("span", "status " + cls, stateLabel(st));
     head.appendChild(status);
     card.appendChild(head);
 
@@ -1006,10 +1203,10 @@
     if (name) card.setAttribute("data-server", name);
     var head = el("div", "card-head");
     head.appendChild(el("span", "dot other"));
-    var nameEl = el("span", "card-name", name || "(未命名)");
+    var nameEl = el("span", "card-name", name || t("unnamed"));
     nameEl.title = name;
     head.appendChild(nameEl);
-    head.appendChild(el("span", "status other", "诊断建议"));
+    head.appendChild(el("span", "status other", t("orphanStatus")));
     card.appendChild(head);
     var rem = state.remediations[name];
     if (rem) card.appendChild(renderRemediation(name, rem));
@@ -1037,7 +1234,7 @@
   }
 
   function showError(snap, raw) {
-    $("error-title").textContent = snap.error || "读取 MCP 状态失败";
+    $("error-title").textContent = snap.error || t("readFailed");
     $("error-hint").textContent = snap.hint || "";
     errorEl.hidden = false;
     loadingEl.hidden = true;
@@ -1052,6 +1249,12 @@
   }
 
   function applySnapshot(snap) {
+    if (!langReady && snap && typeof snap.lang === "string" && I18N[snap.lang]) {
+      currentLang = snap.lang;
+      langReady = true;
+      saveLang(currentLang);
+      applyStaticTexts();
+    }
     state.busy = false;
     state.busyStarted = 0;
     state.lastSnapshot = Date.now();
@@ -1088,8 +1291,8 @@
         var hadRem = !!state.remediations[name];
         if ((was && was !== "connected") || hadRem) {
           state.successes[name] = {
-            title: "已连接成功",
-            summary: name + " 已连接，MCP 服务可以正常使用。"
+            title: t("connectedTitle"),
+            summary: t("connectedSummary", name)
           };
           if (hadRem) delete state.remediations[name];
           if (was !== "connected") transitions.push(name);
@@ -1113,7 +1316,7 @@
     if (servers.length === 0) {
       listEl.hidden = true;
       emptyEl.hidden = false;
-      emptyEl.textContent = "未配置任何 MCP 服务器。在 OpenCode 配置中添加 MCP 后，这里会自动显示连接状态和修复方法。";
+      emptyEl.textContent = t("emptyText");
     } else {
       emptyEl.hidden = true;
       renderList();
@@ -1121,7 +1324,7 @@
     }
 
     if (transitions.length > 0) {
-      setNotice(transitions.join("、") + " 已连接成功！", "ok");
+      setNotice(t("connectedNotice", transitions.join(currentLang === "en" ? ", " : "、")), "ok");
     }
 
     if (snap.raw && typeof snap.raw === "string" && snap.raw.trim()) {
@@ -1142,10 +1345,10 @@
     if (msg.status === "connected") {
       delete state.remediations[name];
       state.successes[name] = {
-        title: "已连接成功",
+        title: t("connectedTitle"),
         summary: typeof msg.summary === "string" && msg.summary
           ? msg.summary
-          : (name + " 已连接，MCP 服务可以正常使用。")
+          : t("connectedSummary", name)
       };
       renderList();
       updateFoot();
@@ -1160,13 +1363,10 @@
   }
 
   function noticeTone(msg) {
+    if (typeof msg.tone === "string" && msg.tone) return msg.tone;
     if (!msg.ok) return "err";
     var wait = Number(msg.waitSeconds || 0);
     if (wait > 0) return "info";
-    var message = typeof msg.message === "string" ? msg.message : "";
-    if (message.indexOf("仍未连接") !== -1 || message.indexOf("没有找到") !== -1 || message.indexOf("失败") !== -1) {
-      return "warn";
-    }
     return "ok";
   }
 
@@ -1179,7 +1379,7 @@
     if (wait > 0) {
       var message = typeof msg.message === "string" && msg.message
         ? msg.message
-        : "正在等待状态更新，请稍候…";
+        : t("waitNote");
       var rem = state.remediations[name];
       if (rem) {
         rem.status = "waiting";
@@ -1187,7 +1387,7 @@
         rem.deadline = Date.now() + wait * 1000;
         rem.note = message;
         if (!rem.timeoutNote) {
-          rem.timeoutNote = "等待超时，请按步骤检查后点击「重新检测」。";
+          rem.timeoutNote = t("waitTimeout");
         }
       } else {
         state.remediations[name] = normalizeRemediation({
@@ -1195,12 +1395,12 @@
           server: name,
           status: "waiting",
           category: "generic",
-          title: "正在等待状态更新…",
+          title: t("actionWaitTitle"),
           summary: message,
           steps: [],
-          actions: [{ id: "recheck", label: "重新检测", style: "primary" }],
+          actions: [{ id: "recheck", label: t("actionRecheck"), style: "primary" }],
           note: message,
-          timeoutNote: "等待超时，请点击「重新检测」。",
+          timeoutNote: t("actionTimeoutNote"),
           waitSeconds: wait
         });
       }
@@ -1209,7 +1409,7 @@
 
     var text = typeof msg.message === "string" && msg.message
       ? msg.message
-      : (msg.ok ? "操作完成。" : "操作失败。");
+      : (msg.ok ? t("opComplete") : t("opFailed"));
     setNotice(text, noticeTone(msg));
     renderList();
     updateFoot();
@@ -1228,7 +1428,7 @@
     delete state.successes[server];
     if (!send({ type: "fix", server: server })) {
       delete state.busyServers[server];
-      setNotice("无法连接到 OpenIDEA 插件后端，诊断请求未发送。", "err");
+      setNotice(t("fixNotSent"), "err");
       renderList();
       return;
     }
@@ -1247,7 +1447,7 @@
     };
     if (!send({ type: "fix-action", server: server, action: action })) {
       delete state.pendingActions[server];
-      setNotice("无法连接到 OpenIDEA 插件后端，操作未发送。", "err");
+      setNotice(t("actionNotSent"), "err");
       renderList();
       return;
     }
@@ -1274,14 +1474,14 @@
       if (now >= state.busyServers[name].expiresAt) {
         delete state.busyServers[name];
         changed = true;
-        setNotice(name + " 的诊断请求超时，请稍后重试。", "err");
+        setNotice(t("fixTimeout", name), "err");
       }
     });
     Object.keys(state.pendingActions).forEach(function (name) {
       if (now >= state.pendingActions[name].expiresAt) {
         delete state.pendingActions[name];
         changed = true;
-        setNotice(name + " 的修复操作响应超时，请稍后重试。", "err");
+        setNotice(t("actionTimeout", name), "err");
       }
     });
     if (state.busy && now - state.busyStarted > REFRESH_TIMEOUT_MS) {
@@ -1324,14 +1524,45 @@
     requestRefresh(false);
   }
 
+  function switchLang(code) {
+    if (!I18N[code] || code === currentLang) return;
+    currentLang = code;
+    langReady = true;
+    saveLang(currentLang);
+    applyStaticTexts();
+    state.remediations = Object.create(null);
+    state.successes = Object.create(null);
+    state.notice = null;
+    state.prevStates = Object.create(null);
+    renderNotice();
+    renderSummary(state.snapshot);
+    if (state.snapshot && state.snapshot.ok && !(state.snapshot.servers && state.snapshot.servers.length)) {
+      emptyEl.textContent = t("emptyText");
+    }
+    state.successes = Object.create(null);
+    renderList();
+    if (!send({ type: "set-lang", lang: currentLang })) {
+      setNotice(t("backendErr"), "err");
+      updateFoot();
+      return;
+    }
+    state.busy = true;
+    state.busyStarted = Date.now();
+    state.pointerAt = Date.now();
+    $("refresh").disabled = true;
+    updateFoot();
+    updateCountdowns();
+  }
+
+  $("lang").onchange = function () { switchLang(this.value); };
   $("refresh").onclick = function () { requestRefresh(true); };
   $("retry").onclick = function () { requestRefresh(true); };
   $("ready-recheck").onclick = function () { requestRefresh(true); };
   $("open-permissions").onclick = function () {
     if (send({ type: "open-permissions" })) {
-      setNotice("已请求打开 设置 → 插件 → MCP Status 权限设置。", "info");
+      setNotice(t("permissionsNotice"), "info");
     } else {
-      setNotice("无法连接到 OpenIDEA 插件后端。", "err");
+      setNotice(t("backendErr"), "err");
     }
   };
   $("notice-close").onclick = function () { setNotice(null); };
@@ -1348,6 +1579,12 @@
     window.openidea.onMessage(onMessage);
   }
 
+  var savedLang = loadLang();
+  if (savedLang) {
+    currentLang = savedLang;
+    langReady = true;
+  }
+  applyStaticTexts();
   state.timer = setInterval(tick, 500);
   // Draw defaults first, then ask the plugin for the first snapshot.
   requestRefresh(true);

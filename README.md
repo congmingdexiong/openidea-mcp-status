@@ -9,6 +9,7 @@ In the OpenIDEA right sidebar, it shows **OpenCode session readiness (READY / lo
 - Top banner tells you whether the current session is ready for a question: `READY · ready to ask` / `LOADING · loading configuration…` / `BUSY · the current session is replying` / `NOT READY · OpenCode service is not ready`
 - Below it, every MCP server is listed with its connection status, error details, repair steps, and automatic refresh
 - Automatically checks every **10 minutes** by default; click **Refresh** or **Re-check** to check immediately
+- Panel UI available in **Chinese, English, and Japanese**: pick the language from the selector in the panel toolbar; the choice is remembered for future opens and can be changed at any time
 
 ## Requirements
 
@@ -65,12 +66,13 @@ Remove the path from `links.json`'s `paths` array and delete the cloned director
 
 ## Permissions (why each capability is requested)
 
-This plugin asks OpenIDEA for the following capabilities, all used only to display OpenCode status. It has no network access, no file writes, and reads no credentials.
+This plugin asks OpenIDEA for the following capabilities, all used only to display OpenCode status and remember your language choice. It has no network access, no file writes, and reads no credentials.
 
 | Capability | Purpose | Fixed commands it runs |
 | --- | --- | --- |
 | `process:opencode` | Read OpenCode MCP connection status and session readiness | `opencode mcp list`, `opencode api GET /api/info`, `/api/config`, `/api/mcp`, `/api/session/active`; additionally `opencode debug config`, `opencode reload`, `opencode service restart` only when you trigger a repair action, and `opencode mcp auth <server>` opened in the integrated terminal for you to complete authorization |
 | `project.read` | Find the current project root path so commands run in that project directory and sessions can be matched per project | No file contents are read |
+| `storage` | Remember the panel language you choose (中文 / English / 日本語) | None |
 
 > **About the "High risk" warning shown by OpenIDEA:** OpenIDEA labels every `process:<program>` capability as High risk with the fixed text "Run `<program>` — equivalent to running arbitrary code on this machine". That warning comes from the host for any plugin that launches an external program; it cannot be lowered by a plugin. This plugin only invokes the fixed `opencode` commands listed above, never arbitrary commands, and never writes to your project. Its source is public under the MIT license.
 

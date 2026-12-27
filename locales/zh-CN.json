@@ -1,0 +1,12 @@
+{
+  "OpenCode-only: shows OpenCode session readiness (READY / loading / busy) and MCP server connection status in the right sidebar, with auto-refresh and error details.": "OpenCode 专用：在右侧栏显示 OpenCode 会话就绪状态（READY / 加载中 / 繁忙）与 MCP 服务器连接状态，支持自动刷新与错误详情。",
+  "0.2.0: Panel UI and marketplace description in Chinese, English and Japanese; the language selector remembers your choice. 0.1.2: Clearer permission explanations; README in three languages. 0.1.1: Fixed search keywords.": "0.2.0：面板界面与市场描述支持中文、英语、日语，语言选择会自动记住。0.1.2：更清晰地说明权限用途；README 提供三语版本。0.1.1：搜索改用固定通用关键词。",
+  "Reads only the current project's root path, used as the working directory for the commands above and to match the OpenCode session per project; it does not read file contents.": "只读取当前项目的根目录路径，用于把上述命令的工作目录设为该项目并按项目匹配 OpenCode 会话；不读取项目内的文件内容。",
+  "Remembers the panel language you choose (中文 / English / 日本語).": "记住你在面板里选择的显示语言（中文 / English / 日本語）。",
+  "MCP: Refresh status": "MCP: 刷新状态",
+  "MCP: Show status panel": "MCP: 显示状态面板",
+  "MCP: Open permission settings": "MCP: 打开权限设置",
+  "MCP Status": "MCP 状态",
+  "Click to open the MCP status panel in the right sidebar": "点击打开右侧栏 MCP 状态面板",
+  "Runs only OpenCode's read-only queries: `opencode mcp list`, `opencode debug config`, `opencode api GET /api/info|/api/config|/api/mcp|/api/session/active`; repairs use `opencode reload` or `opencode service restart`; re-auth opens `opencode mcp auth <server>` in the terminal. Runs no other program, changes no files, uploads no data. Source: github.com/congmingdexiong/openidea-mcp-status (MIT).": "只运行 OpenCode 自己的只读查询：`opencode mcp list`、`opencode debug config`、`opencode api GET /api/info|/api/config|/api/mcp|/api/session/active`；修复连接时运行 `opencode reload` 或 `opencode service restart`，重新认证时在终端打开 `opencode mcp auth <server>` 由你手动完成授权。不运行其他程序、不修改文件、不上传数据。源码：github.com/congmingdexiong/openidea-mcp-status（MIT）。"
+}

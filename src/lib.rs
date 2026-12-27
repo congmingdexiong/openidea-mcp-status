@@ -4,6 +4,7 @@
 //! The web page lives in `web/index.html` and talks to this component through
 //! `window.openidea.postMessage` / `onMessage`.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
@@ -12,6 +13,101 @@ use openidea_plugin::{
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
+
+// ---------- UI language (Chinese / English / Japanese) ----------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Lang {
+    Zh,
+    En,
+    Ja,
+}
+
+impl Lang {
+    fn parse(value: &str) -> Option<Self> {
+        let lower = value.trim().to_ascii_lowercase();
+        if lower.starts_with("ja") {
+            Some(Lang::Ja)
+        } else if lower.starts_with("zh") {
+            Some(Lang::Zh)
+        } else if lower.starts_with("en") {
+            Some(Lang::En)
+        } else {
+            None
+        }
+    }
+
+    fn code(self) -> &'static str {
+        match self {
+            Lang::Zh => "zh",
+            Lang::En => "en",
+            Lang::Ja => "ja",
+        }
+    }
+}
+
+thread_local! {
+    static LANG: Cell<Lang> = Cell::new(Lang::Zh);
+}
+
+fn lang() -> Lang {
+    LANG.with(|cell| cell.get())
+}
+
+fn set_lang(next: Lang) {
+    LANG.with(|cell| cell.set(next));
+}
+
+/// One text in the three supported panel languages.
+fn tr(zh: &'static str, en: &'static str, ja: &'static str) -> &'static str {
+    match lang() {
+        Lang::Zh => zh,
+        Lang::En => en,
+        Lang::Ja => ja,
+    }
+}
+
+/// A formatted text in the three supported panel languages.
+macro_rules! tf {
+    ($zh:literal, $en:literal, $ja:literal $(, $arg:expr)* $(,)?) => {
+        match lang() {
+            Lang::Zh => format!($zh $(, $arg)*),
+            Lang::En => format!($en $(, $arg)*),
+            Lang::Ja => format!($ja $(, $arg)*),
+        }
+    };
+}
+
+const LANG_STORAGE_KEY: &str = "lang";
+
+/// Separator for lists of names inside a sentence.
+fn list_sep() -> &'static str {
+    match lang() {
+        Lang::En => ", ",
+        Lang::Zh | Lang::Ja => "、",
+    }
+}
+
+fn stored_lang() -> Option<Lang> {
+    host::storage::get(LANG_STORAGE_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| Lang::parse(&value))
+}
+
+/// Applies the language named by a page message, else the stored preference,
+/// else keeps the current one (Chinese by default).
+fn apply_message_lang(message: &Value) {
+    if let Some(next) = message
+        .get("lang")
+        .and_then(Value::as_str)
+        .and_then(Lang::parse)
+    {
+        set_lang(next);
+    } else if let Some(saved) = stored_lang() {
+        set_lang(saved);
+    }
+}
 
 const VIEW_ID: &str = "mcp-status";
 const PROGRAM: &str = "opencode";
@@ -86,6 +182,7 @@ struct Snapshot {
     failed: usize,
     other: usize,
     raw: Option<String>,
+    lang: &'static str,
 }
 
 impl Snapshot {
@@ -96,8 +193,8 @@ impl Snapshot {
             error: Some(error.into()),
             hint: Some(hint.into()),
             readiness: Readiness::not_ready(
-                "NOT READY · 无法读取 OpenCode 状态",
-                "请先解决下方读取问题，然后刷新重试。",
+                tr("NOT READY · 无法读取 OpenCode 状态", "NOT READY · Cannot read OpenCode status", "NOT READY · OpenCode の状態を読み取れません"),
+                tr("请先解决下方读取问题，然后刷新重试。", "Resolve the reading problem below first, then refresh and try again.", "まず下の読み取りの問題を解決してから、更新して再試行してください。"),
             ),
             servers: Vec::new(),
             total: 0,
@@ -105,6 +202,7 @@ impl Snapshot {
             failed: 0,
             other: 0,
             raw: None,
+            lang: lang().code(),
         }
     }
 
@@ -128,6 +226,7 @@ impl Snapshot {
             failed,
             other: total.saturating_sub(connected + failed),
             raw,
+            lang: lang().code(),
         }
     }
 }
@@ -176,6 +275,8 @@ struct ActionResult {
     ok: bool,
     message: String,
     wait_seconds: Option<u32>,
+    /// err | info | warn | ok
+    tone: &'static str,
 }
 
 /// One MCP server definition merged from `opencode debug config`.
@@ -209,7 +310,7 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
         Ok(state) => state,
         Err(e) => {
             return Snapshot::failure(
-                format!("无法检查 opencode 可执行文件状态：{e}"),
+                tf!("无法检查 opencode 可执行文件状态：{e}", "Cannot check the opencode executable state: {e}", "opencode 実行ファイルの状態を確認できません：{e}"),
                 permission_hint(),
             );
         }
@@ -220,19 +321,19 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
             Ok(state) => state,
             Err(Error::Cancelled) => {
                 return Snapshot::failure(
-                    "尚未允许运行 opencode，无法读取 MCP 状态。",
-                    "点击下方「打开权限设置」，在 设置 → 插件 → MCP Status 中允许 process:opencode。\n如果仍然失败，请在同一页面为 opencode 选择可执行文件：\nC:\\Program Files\\nodejs\\node_modules\\@opencode\\cli\\bin\\opencode.exe",
+                    tr("尚未允许运行 opencode，无法读取 MCP 状态。", "Running opencode is not allowed yet, so MCP status cannot be read.", "opencode の実行がまだ許可されていないため、MCP の状態を読み取れません。"),
+                    tr("点击下方「打开权限设置」，在 设置 → 插件 → MCP Status 中允许 process:opencode。\n如果仍然失败，请在同一页面为 opencode 选择可执行文件：\nC:\\Program Files\\nodejs\\node_modules\\@opencode\\cli\\bin\\opencode.exe", "Click \"Open permission settings\" below and allow process:opencode in Settings → Plugins → MCP Status.\nIf it still fails, choose the opencode executable on the same page:\nC:\\Program Files\\nodejs\\node_modules\\@opencode\\cli\\bin\\opencode.exe", "下の「権限設定を開く」をクリックし、設定 → プラグイン → MCP Status で process:opencode を許可してください。\nそれでも失敗する場合は、同じページで opencode 実行ファイルを選択してください：\nC:\\Program Files\\nodejs\\node_modules\\@opencode\\cli\\bin\\opencode.exe"),
                 );
             }
             Err(Error::NotFound(_)) => {
                 return Snapshot::failure(
-                    "在 PATH 中找不到 opencode。",
-                    "请确认 `opencode` 已加入 PATH；或者在 设置 → 插件 → MCP Status 中为 process:opencode 手动选择 opencode.exe。",
+                    tr("在 PATH 中找不到 opencode。", "opencode was not found in PATH.", "PATH に opencode が見つかりません。"),
+                    tr("请确认 `opencode` 已加入 PATH；或者在 设置 → 插件 → MCP Status 中为 process:opencode 手动选择 opencode.exe。", "Make sure `opencode` is in PATH, or choose opencode.exe manually for process:opencode in Settings → Plugins → MCP Status.", "`opencode` が PATH に含まれているか確認するか、設定 → プラグイン → MCP Status で process:opencode 用に opencode.exe を手動で選択してください。"),
                 );
             }
             Err(e) => {
                 return Snapshot::failure(
-                    format!("无法批准 opencode 可执行文件：{e}"),
+                    tf!("无法批准 opencode 可执行文件：{e}", "Cannot approve the opencode executable: {e}", "opencode 実行ファイルを承認できません：{e}"),
                     permission_hint(),
                 );
             }
@@ -245,26 +346,26 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
         ProgramState::Ready => {}
         ProgramState::NotGranted => {
             return Snapshot::failure(
-                "未授予 process:opencode 权限，无法读取 MCP 状态。",
+                tr("未授予 process:opencode 权限，无法读取 MCP 状态。", "The process:opencode permission is not granted, so MCP status cannot be read.", "process:opencode の権限が付与されていないため、MCP の状態を読み取れません。"),
                 permission_hint(),
             );
         }
         ProgramState::NotApproved => {
             return Snapshot::failure(
-                "已授予权限，但还没有批准 opencode 可执行文件。",
-                "请在 设置 → 插件 → MCP Status 中为 process:opencode 选择 opencode 可执行文件，然后点击刷新。",
+                tr("已授予权限，但还没有批准 opencode 可执行文件。", "Permission granted, but the opencode executable has not been approved yet.", "権限は付与されていますが、opencode 実行ファイルがまだ承認されていません。"),
+                tr("请在 设置 → 插件 → MCP Status 中为 process:opencode 选择 opencode 可执行文件，然后点击刷新。", "Choose the opencode executable for process:opencode in Settings → Plugins → MCP Status, then click Refresh.", "設定 → プラグイン → MCP Status で process:opencode 用の opencode 実行ファイルを選択してから、更新をクリックしてください。"),
             );
         }
         ProgramState::Changed => {
             return Snapshot::failure(
-                "之前批准的 opencode 可执行文件已变化或不存在。",
-                "请在 设置 → 插件 → MCP Status 中点击「重置可执行文件」并重新选择 opencode.exe，然后点击刷新。",
+                tr("之前批准的 opencode 可执行文件已变化或不存在。", "The previously approved opencode executable changed or no longer exists.", "以前に承認された opencode 実行ファイルが変更されたか存在しません。"),
+                tr("请在 设置 → 插件 → MCP Status 中点击「重置可执行文件」并重新选择 opencode.exe，然后点击刷新。", "Click \"Reset executable\" in Settings → Plugins → MCP Status, choose opencode.exe again, then click Refresh.", "設定 → プラグイン → MCP Status で「実行ファイルをリセット」をクリックし、opencode.exe を再選択してから更新をクリックしてください。"),
             );
         }
     }
 
     // Allow the command up to 60 s instead of the default call budget.
-    let result = run_opencode(ctx, "读取 MCP 状态", &["mcp", "list"]);
+    let result = run_opencode(ctx, tr("读取 MCP 状态", "Read MCP status", "MCP の状態を読み取る"), &["mcp", "list"]);
 
     let output = match result {
         Ok(output) => output,
@@ -285,10 +386,10 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
             } else if !stdout.is_empty() {
                 stdout.clone()
             } else {
-                format!("退出码 {:?}", output.status)
+                tf!("退出码 {:?}", "Exit code {:?}", "終了コード {:?}", output.status)
             };
             return Snapshot::failure(
-                format!("opencode mcp list 执行失败：{}", truncate(&detail, 500)),
+                tf!("opencode mcp list 执行失败：{}", "opencode mcp list failed: {}", "opencode mcp list の実行に失敗しました：{}", truncate(&detail, 500)),
                 command_hint(),
             );
         }
@@ -297,7 +398,7 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
             lower.contains("error") || lower.contains("fail") || lower.contains("invalid")
         }) {
             return Snapshot::failure(
-                format!("opencode mcp list 报告错误：{}", truncate(err.trim(), 500)),
+                tf!("opencode mcp list 报告错误：{}", "opencode mcp list reported an error: {}", "opencode mcp list がエラーを報告しました：{}", truncate(err.trim(), 500)),
                 command_hint(),
             );
         }
@@ -318,7 +419,7 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
 /// All probes reuse the already-approved `process:opencode` executable, so no
 /// new permission or network capability is required.
 fn api_json(ctx: &Invocation, path: &str) -> Option<Value> {
-    let output = run_opencode(ctx, "检查 OpenCode 会话状态", &["api", "GET", path]).ok()?;
+    let output = run_opencode(ctx, tr("检查 OpenCode 会话状态", "Check OpenCode session status", "OpenCode セッションの状態を確認する"), &["api", "GET", path]).ok()?;
     if output.status != Some(0) {
         return None;
     }
@@ -351,8 +452,8 @@ fn readiness_from_probes(
     project_dir: Option<&str>,
 ) -> Readiness {
     let mut ready = Readiness::not_ready(
-        "NOT READY · OpenCode 服务未就绪",
-        "后台服务尚未启动或仍在初始化。请稍候；若长时间未恢复，运行 `opencode service start` 后刷新。",
+        tr("NOT READY · OpenCode 服务未就绪", "NOT READY · OpenCode service is not ready", "NOT READY · OpenCode サービスは準備できていません"),
+        tr("后台服务尚未启动或仍在初始化。请稍候；若长时间未恢复，运行 `opencode service start` 后刷新。", "The background service is not running yet or is still initializing. Please wait; if it does not recover, run `opencode service start` and refresh.", "バックグラウンド サービスが未起動か、まだ初期化中です。しばらく待ってください。長時間回復しない場合は `opencode service start` を実行してから更新してください。"),
     );
     ready.suggest_reload = true;
 
@@ -386,8 +487,8 @@ fn readiness_from_probes(
     if !config_ok {
         return Readiness {
             state: "loading",
-            title: "LOADING · 正在加载配置…".into(),
-            detail: "OpenCode 配置还没有加载完成，请稍候再提问；若持续如此，请检查配置后点击「重新加载配置」。".into(),
+            title: tr("LOADING · 正在加载配置…", "LOADING · Loading configuration…", "LOADING · 設定を読み込み中…").into(),
+            detail: tr("OpenCode 配置还没有加载完成，请稍候再提问；若持续如此，请检查配置后点击「重新加载配置」。", "OpenCode configuration has not finished loading; wait before asking. If this persists, check the configuration and click \"Reload configuration\".", "OpenCode の設定の読み込みがまだ完了していません。質問は少し待ってください。続く場合は設定を確認し、「設定を再読み込み」をクリックしてください。").into(),
             suggest_reload: true,
             ..ready
         };
@@ -404,7 +505,7 @@ fn readiness_from_probes(
                     let name = item
                         .get("name")
                         .and_then(Value::as_str)
-                        .unwrap_or("(未命名)")
+                        .unwrap_or(tr("(未命名)", "(unnamed)", "(無名)"))
                         .to_string();
                     let status = item
                         .get("status")
@@ -432,18 +533,17 @@ fn readiness_from_probes(
     if mcp.is_none() {
         return Readiness {
             state: "loading",
-            title: "LOADING · 正在读取 MCP 状态…".into(),
-            detail: "OpenCode 服务已启动，正在初始化 MCP 服务器，请稍候。".into(),
+            title: tr("LOADING · 正在读取 MCP 状态…", "LOADING · Reading MCP status…", "LOADING · MCP の状態を読み取り中…").into(),
+            detail: tr("OpenCode 服务已启动，正在初始化 MCP 服务器，请稍候。", "The OpenCode service is running and initializing MCP servers; please wait.", "OpenCode サービスは起動済みで、MCP サーバーを初期化中です。しばらくお待ちください。").into(),
             ..ready
         };
     }
     if !pending_mcp.is_empty() {
         return Readiness {
             state: "loading",
-            title: "LOADING · MCP 正在初始化…".into(),
-            detail: format!(
-                "{} 仍连接中，配置尚未完全就绪，请稍候再提问。",
-                pending_mcp.join("、")
+            title: tr("LOADING · MCP 正在初始化…", "LOADING · MCP is initializing…", "LOADING · MCP を初期化中…").into(),
+            detail: tf!("{} 仍连接中，配置尚未完全就绪，请稍候再提问。", "{} still connecting; configuration is not fully ready, so wait before asking.", "{} はまだ接続中で、設定も完全には準備できていません。質問は少し待ってください。",
+                pending_mcp.join(list_sep())
             ),
             ..ready
         };
@@ -454,26 +554,25 @@ fn readiness_from_probes(
     if session_busy_for_project(active, project_dir) {
         return Readiness {
             state: "busy",
-            title: "BUSY · 当前会话正在回复中".into(),
-            detail: "OpenCode 已就绪，但当前会话正在生成回复，请等待完成后再提问。".into(),
+            title: tr("BUSY · 当前会话正在回复中", "BUSY · The current session is replying", "BUSY · 現在のセッションが応答中です").into(),
+            detail: tr("OpenCode 已就绪，但当前会话正在生成回复，请等待完成后再提问。", "OpenCode is ready, but the current session is generating a reply; wait for it to finish before asking.", "OpenCode は準備完了ですが、現在のセッションが応答を生成中です。完了してから質問してください。").into(),
             ..ready
         };
     }
 
     let mut detail = match (&ready.service_version, &ready.service_url) {
-        (Some(v), Some(u)) => format!("OpenCode {v} 已就绪（{u}），配置与 MCP 初始化完成，可以提问。"),
-        _ => "OpenCode 配置与 MCP 初始化完成，可以提问。".into(),
+        (Some(v), Some(u)) => tf!("OpenCode {v} 已就绪（{u}），配置与 MCP 初始化完成，可以提问。", "OpenCode {v} is ready ({u}); configuration and MCP initialization finished, you can ask now.", "OpenCode {v} は準備完了です（{u}）。設定と MCP の初期化が完了し、質問できます。"),
+        _ => tr("OpenCode 配置与 MCP 初始化完成，可以提问。", "OpenCode configuration and MCP initialization finished; you can ask now.", "OpenCode の設定と MCP の初期化が完了し、質問できます。").into(),
     };
     if !failed_mcp.is_empty() {
-        detail.push_str(&format!(
-            " 注意：{} 个 MCP 未连接（{}），不影响提问，详见下方。",
+        detail.push_str(&tf!(" 注意：{} 个 MCP 未连接（{}），不影响提问，详见下方。", " Note: {} MCP(s) are not connected ({}); this does not block asking — see below.", " 注意：{} 個の MCP が未接続です（{}）。質問には影響しません。詳細は下をご覧ください。",
             failed_mcp.len(),
-            failed_mcp.join("、")
+            failed_mcp.join(list_sep())
         ));
     }
     Readiness {
         state: "ready",
-        title: "READY · 可以提问".into(),
+        title: tr("READY · 可以提问", "READY · Ready to ask", "READY · 質問できます").into(),
         detail,
         ..ready
     }
@@ -528,7 +627,7 @@ fn run_opencode(ctx: &Invocation, title: &str, args: &[&str]) -> Result<ProcessO
 /// Runs `opencode debug config` and parses the MCP server definitions.
 /// Never fails: an unavailable config simply means no extra context.
 fn collect_configs(ctx: &Invocation) -> Vec<ServerConfig> {
-    match run_opencode(ctx, "读取 MCP 配置", &["debug", "config"]) {
+    match run_opencode(ctx, tr("读取 MCP 配置", "Read MCP configuration", "MCP の設定を読み取る"), &["debug", "config"]) {
         Ok(output) if output.status == Some(0) => parse_config_servers(&clean_output(&output.stdout)),
         _ => Vec::new(),
     }
@@ -876,7 +975,7 @@ fn short_detail_text(detail: &str) -> String {
         }
     }
     if text.is_empty() {
-        "未返回详细错误信息".to_string()
+        tr("未返回详细错误信息", "No detailed error information returned", "詳細なエラー情報は返されませんでした").to_string()
     } else {
         truncate(text, 180)
     }
@@ -932,227 +1031,209 @@ fn build_remediation(
 
     match category {
         "oauth" => {
-            r.title = "需要完成 OAuth 授权".into();
-            r.summary = format!(
-                "{server} 需要登录授权后才能连接。点击「重新认证」会在集成终端中运行认证命令。"
-            );
+            r.title = tr("需要完成 OAuth 授权", "OAuth authorization required", "OAuth 認証が必要です").into();
+            r.summary = tf!("{server} 需要登录授权后才能连接。点击「重新认证」会在集成终端中运行认证命令。", "{server} needs sign-in authorization before it can connect. Clicking \"Re-authenticate\" runs the auth command in the integrated terminal.", "{server} はログイン認証後に接続できます。「再認証」をクリックすると、統合ターミナルで認証コマンドを実行します。");
             r.steps = vec![
-                format!("终端会运行 `opencode mcp auth {server}`，请查看其中的认证提示。"),
-                "如果终端给出了链接或验证码，请按提示在浏览器中打开链接并完成登录授权。".into(),
-                "授权完成后回到此面板，插件会自动刷新并显示「已连接」；也可以点击「重新检测」立即检查。".into(),
-                "如果浏览器没有打开，请手动复制终端里的授权链接到浏览器；认证失败时可以点击「重新认证」重试。".into(),
+                tf!("终端会运行 `opencode mcp auth {server}`，请查看其中的认证提示。", "The terminal runs `opencode mcp auth {server}`; follow the authorization prompt there.", "ターミナルで `opencode mcp auth {server}` を実行します。表示される認証の案内に従ってください。"),
+                tr("如果终端给出了链接或验证码，请按提示在浏览器中打开链接并完成登录授权。", "If the terminal shows a link or code, open the link in your browser and finish sign-in as prompted.", "ターミナルにリンクやコードが表示された場合は、案内に従ってブラウザーでリンクを開き、ログイン認証を完了してください。").into(),
+                tr("授权完成后回到此面板，插件会自动刷新并显示「已连接」；也可以点击「重新检测」立即检查。", "After authorization, return to this panel; the plugin refreshes automatically and shows \"Connected\", or click \"Re-check\" to check now.", "認証が完了したらこのパネルに戻ってください。プラグインが自動更新して「接続済み」と表示します。「再チェック」をクリックしてすぐ確認することもできます。").into(),
+                tr("如果浏览器没有打开，请手动复制终端里的授权链接到浏览器；认证失败时可以点击「重新认证」重试。", "If the browser did not open, copy the authorization link from the terminal into your browser; if authorization fails, click \"Re-authenticate\" to retry.", "ブラウザーが開かなかった場合は、ターミナルの認証リンクを手動でブラウザーにコピーしてください。認証に失敗した場合は「再認証」をクリックして再試行できます。").into(),
             ];
             r.actions = vec![
-                action("recheck", "重新检测", "primary"),
-                action("auth-terminal", "重新认证", "secondary"),
-                action("open-docs", "查看 MCP 文档", "secondary"),
-                action("search", "搜索解决方法", "secondary"),
+                action("recheck", tr("重新检测", "Re-check", "再チェック"), "primary"),
+                action("auth-terminal", tr("重新认证", "Re-authenticate", "再認証"), "secondary"),
+                action("open-docs", tr("查看 MCP 文档", "Open MCP docs", "MCP ドキュメントを見る"), "secondary"),
+                action("search", tr("搜索解决方法", "Search for solutions", "解決方法を検索"), "secondary"),
             ];
             r.command = Some(format!("opencode mcp auth {server}"));
             r.timeout_note = Some(
-                "等待授权超时。如果终端中的授权已经完成，请点击「重新检测」；否则点击「重新认证」重试。"
+                tr("等待授权超时。如果终端中的授权已经完成，请点击「重新检测」；否则点击「重新认证」重试。", "Authorization timed out. If authorization in the terminal already finished, click \"Re-check\"; otherwise click \"Re-authenticate\" to retry.", "認証がタイムアウトしました。ターミナルでの認証が完了している場合は「再チェック」を、そうでない場合は「再認証」をクリックして再試行してください。")
                     .into(),
             );
         }
         "token" => {
-            r.title = "认证令牌无效或未配置".into();
-            r.summary = format!(
-                "{server} 的认证被拒绝：{detail}。通常表示 Authorization 等认证头缺失、格式错误或令牌已失效。"
-            );
+            r.title = tr("认证令牌无效或未配置", "Auth token invalid or missing", "認証トークンが無効または未設定です").into();
+            r.summary = tf!("{server} 的认证被拒绝：{detail}。通常表示 Authorization 等认证头缺失、格式错误或令牌已失效。", "{server} authentication was rejected: {detail}. Usually an auth header such as Authorization is missing, malformed, or the token expired.", "{server} の認証が拒否されました：{detail}。通常は Authorization などの認証ヘッダーが欠落している、形式が誤っている、またはトークンが期限切れです。");
             let mut steps = Vec::new();
             if let Some(cfg) = cfg {
                 if !cfg.env_refs.is_empty() {
-                    steps.push(format!(
-                        "检查环境变量 {} 是否已在启动 OpenCode 的环境中设置且未过期（配置里的令牌会从该变量读取）。",
-                        cfg.env_refs.join("、")
+                    steps.push(tf!("检查环境变量 {} 是否已在启动 OpenCode 的环境中设置且未过期（配置里的令牌会从该变量读取）。", "Check that environment variable {} is set in the environment that starts OpenCode and is not expired (the token in the config is read from this variable).", "環境変数 {} が OpenCode を起動する環境で設定され、期限切れでないことを確認してください（設定内のトークンはこの変数から読み取られます）。",
+                        cfg.env_refs.join(list_sep())
                     ));
                 }
                 if !cfg.header_keys.is_empty() {
-                    steps.push(format!(
-                        "检查 OpenCode 配置中该服务器的 headers（{}），确认令牌格式正确，例如 `Authorization: Bearer <你的令牌>`，Bearer 后不要有重复空格。",
-                        cfg.header_keys.join("、")
+                    steps.push(tf!("检查 OpenCode 配置中该服务器的 headers（{}），确认令牌格式正确，例如 `Authorization: Bearer <你的令牌>`，Bearer 后不要有重复空格。", "Check this server's headers ({}) in the OpenCode configuration; make sure the token format is right, e.g. `Authorization: Bearer <your-token>`, with no extra spaces after Bearer.", "OpenCode の設定でこのサーバーの headers（{}）を確認し、`Authorization: Bearer <あなたのトークン>` のようにトークンの形式が正しいこと、Bearer の後に余分な空白がないことを確認してください。",
+                        cfg.header_keys.join(list_sep())
                     ));
                 }
                 if cfg.oauth == Some(false) && !cfg.has_auth_header {
-                    steps.push("该服务器设置了 `oauth: false` 但没有配置认证头，请在配置的 `headers` 中加入 `Authorization: Bearer <你的令牌>`，或删除 `oauth: false` 改用 OAuth 授权。".into());
+                    steps.push(tr("该服务器设置了 `oauth: false` 但没有配置认证头，请在配置的 `headers` 中加入 `Authorization: Bearer <你的令牌>`，或删除 `oauth: false` 改用 OAuth 授权。", "This server sets `oauth: false` without an auth header. Add `Authorization: Bearer <your-token>` to `headers`, or remove `oauth: false` to use OAuth.", "このサーバーは `oauth: false` を設定していますが認証ヘッダーがありません。設定の `headers` に `Authorization: Bearer <あなたのトークン>` を追加するか、`oauth: false` を削除して OAuth 認証を使ってください。").into());
                 }
             }
             if steps.is_empty() {
-                steps.push("打开 OpenCode 配置，检查该服务器的 `headers`、`oauth` 设置或环境变量中的令牌是否正确且未过期。".into());
+                steps.push(tr("打开 OpenCode 配置，检查该服务器的 `headers`、`oauth` 设置或环境变量中的令牌是否正确且未过期。", "Open the OpenCode configuration and check that this server's `headers`, `oauth` setting, or token in environment variables is correct and not expired.", "OpenCode の設定を開き、このサーバーの `headers`、`oauth` 設定、または環境変数のトークンが正しく期限切れでないことを確認してください。").into());
             }
-            steps.push("令牌或环境变量更新后，需要重新加载配置或重启 OpenCode 后台服务才会生效。".into());
-            steps.push("修复后点击「重新检测」；连接成功后面板会自动显示为绿色「已连接」。".into());
+            steps.push(tr("令牌或环境变量更新后，需要重新加载配置或重启 OpenCode 后台服务才会生效。", "After updating the token or environment variable, reload the configuration or restart the OpenCode background service for it to take effect.", "トークンや環境変数を更新した後は、設定を再読み込みするか OpenCode バックグラウンド サービスを再起動しないと反映されません。").into());
+            steps.push(tr("修复后点击「重新检测」；连接成功后面板会自动显示为绿色「已连接」。", "After fixing, click \"Re-check\"; once connected the panel shows a green \"Connected\".", "修正後は「再チェック」をクリックしてください。接続に成功すると、パネルは緑色の「接続済み」と表示します。").into());
             r.steps = steps;
             r.actions = vec![
-                action("reload", "重新加载配置", "primary"),
-                action("restart-service", "重启后台服务", "secondary"),
-                action("recheck", "重新检测", "secondary"),
-                action("open-docs", "查看 MCP 文档", "secondary"),
-                action("search", "搜索解决方法", "secondary"),
+                action("reload", tr("重新加载配置", "Reload configuration", "設定を再読み込み"), "primary"),
+                action("restart-service", tr("重启后台服务", "Restart background service", "バックグラウンド サービスを再起動"), "secondary"),
+                action("recheck", tr("重新检测", "Re-check", "再チェック"), "secondary"),
+                action("open-docs", tr("查看 MCP 文档", "Open MCP docs", "MCP ドキュメントを見る"), "secondary"),
+                action("search", tr("搜索解决方法", "Search for solutions", "解決方法を検索"), "secondary"),
             ];
             r.timeout_note = Some(
-                "重新加载后仍未连接。请按上方步骤检查令牌和配置，保存后再点击「重新加载配置」或「重启后台服务」。"
+                tr("重新加载后仍未连接。请按上方步骤检查令牌和配置，保存后再点击「重新加载配置」或「重启后台服务」。", "Still not connected after reloading. Follow the steps above to check the token and configuration, save, then click \"Reload configuration\" or \"Restart background service\".", "再読み込み後も接続されていません。上の手順でトークンと設定を確認して保存し、「設定を再読み込み」または「バックグラウンド サービスを再起動」をクリックしてください。")
                     .into(),
             );
         }
         "http-error" => {
-            r.title = "服务器返回 HTTP 错误".into();
-            r.summary = format!(
-                "{server} 的请求失败：{detail}。可能是地址、请求头、协议版本或服务端临时故障。"
-            );
+            r.title = tr("服务器返回 HTTP 错误", "Server returned an HTTP error", "サーバーが HTTP エラーを返しました").into();
+            r.summary = tf!("{server} 的请求失败：{detail}。可能是地址、请求头、协议版本或服务端临时故障。", "{server} request failed: {detail}. The address, request headers, protocol version, or a temporary server fault may be the cause.", "{server} のリクエストが失敗しました：{detail}。アドレス、リクエスト ヘッダー、プロトコル バージョン、またはサーバー側の一時的な障害が原因の可能性があります。");
             let mut steps = Vec::new();
             if let Some(url) = &url {
-                steps.push(format!("确认配置中的 URL 正确且服务端可访问：{url}"));
+                steps.push(tf!("确认配置中的 URL 正确且服务端可访问：{url}", "Confirm the URL in the configuration is correct and the server is reachable: {url}", "設定の URL が正しく、サーバーにアクセスできることを確認してください：{url}"));
             }
-            steps.push("如果是 400 / 401 / 403：检查 `headers`、令牌或 OAuth 设置是否与服务端要求一致。".into());
-            steps.push("如果是 404 / 405：确认 URL 指向 MCP 端点（通常以 `/mcp` 结尾）。".into());
-            steps.push("如果是 5xx 或连接被重置：可能是服务端临时故障或网络问题，稍后重试。".into());
-            steps.push("已尝试自动重新加载配置；仍未连接时，修改配置或等待服务恢复后再点击「重新加载配置」。".into());
+            steps.push(tr("如果是 400 / 401 / 403：检查 `headers`、令牌或 OAuth 设置是否与服务端要求一致。", "For 400 / 401 / 403: check that `headers`, token, or OAuth settings match what the server expects.", "400 / 401 / 403 の場合：`headers`、トークン、または OAuth 設定がサーバーの要件と一致しているか確認してください。").into());
+            steps.push(tr("如果是 404 / 405：确认 URL 指向 MCP 端点（通常以 `/mcp` 结尾）。", "For 404 / 405: make sure the URL points to the MCP endpoint (usually ending in `/mcp`).", "404 / 405 の場合：URL が MCP エンドポイント（通常は `/mcp` で終わる）を指していることを確認してください。").into());
+            steps.push(tr("如果是 5xx 或连接被重置：可能是服务端临时故障或网络问题，稍后重试。", "For 5xx or a reset connection: it may be a temporary server fault or network problem — try again later.", "5xx または接続リセットの場合：サーバーの一時的な障害かネットワーク問題の可能性があるため、後で再試行してください。").into());
+            steps.push(tr("已尝试自动重新加载配置；仍未连接时，修改配置或等待服务恢复后再点击「重新加载配置」。", "Automatic configuration reload was attempted; if still not connected, edit the configuration or wait for the service to recover, then click \"Reload configuration\".", "設定の自動再読み込みを試みました。まだ接続されない場合は、設定を修正するかサービスが回復するのを待ってから「設定を再読み込み」をクリックしてください。").into());
             r.steps = steps;
             r.actions = vec![
-                action("reload", "重新加载配置", "primary"),
-                action("restart-service", "重启后台服务", "secondary"),
-                action("recheck", "重新检测", "secondary"),
-                action("open-docs", "查看 MCP 文档", "secondary"),
-                action("search", "搜索解决方法", "secondary"),
+                action("reload", tr("重新加载配置", "Reload configuration", "設定を再読み込み"), "primary"),
+                action("restart-service", tr("重启后台服务", "Restart background service", "バックグラウンド サービスを再起動"), "secondary"),
+                action("recheck", tr("重新检测", "Re-check", "再チェック"), "secondary"),
+                action("open-docs", tr("查看 MCP 文档", "Open MCP docs", "MCP ドキュメントを見る"), "secondary"),
+                action("search", tr("搜索解决方法", "Search for solutions", "解決方法を検索"), "secondary"),
             ];
             r.timeout_note = Some(
-                "重新加载后仍未连接。请按步骤检查地址和请求头，或稍后重试；也可以点击「重启后台服务」。"
+                tr("重新加载后仍未连接。请按步骤检查地址和请求头，或稍后重试；也可以点击「重启后台服务」。", "Still not connected after reloading. Follow the steps to check the address and headers, or try again later; you can also click \"Restart background service\".", "再読み込み後も接続されていません。手順に従ってアドレスとヘッダーを確認するか、後で再試行してください。「バックグラウンド サービスを再起動」をクリックすることもできます。")
                     .into(),
             );
         }
         "remote-unreachable" => {
-            r.title = "无法连接到远程 MCP 服务器".into();
-            r.summary = format!(
-                "{server} 连接失败：{detail}。这通常是网络、代理、DNS 或服务地址不可达导致的。"
-            );
+            r.title = tr("无法连接到远程 MCP 服务器", "Cannot connect to the remote MCP server", "リモート MCP サーバーに接続できません").into();
+            r.summary = tf!("{server} 连接失败：{detail}。这通常是网络、代理、DNS 或服务地址不可达导致的。", "{server} connection failed: {detail}. This is usually caused by network, proxy, DNS, or an unreachable service address.", "{server} の接続に失敗しました：{detail}。通常はネットワーク、プロキシ、DNS、またはサービス アドレスに到達できないことが原因です。");
             let mut steps = Vec::new();
             if let Some(url) = &url {
-                steps.push(format!("确认地址可以从本机访问：{url}（可在浏览器或终端中检查网络）。"));
+                steps.push(tf!("确认地址可以从本机访问：{url}（可在浏览器或终端中检查网络）。", "Confirm the address is reachable from this machine: {url} (you can check the network in a browser or terminal).", "このマシンからアドレスにアクセスできることを確認してください：{url}（ブラウザーまたはターミナルでネットワークを確認できます）。"));
             } else {
-                steps.push("打开 OpenCode 配置，确认该服务器的 `url` 正确且可以从本机访问。".into());
+                steps.push(tr("打开 OpenCode 配置，确认该服务器的 `url` 正确且可以从本机访问。", "Open the OpenCode configuration and confirm this server's `url` is correct and reachable from this machine.", "OpenCode の設定を開き、このサーバーの `url` が正しく、このマシンからアクセスできることを確認してください。").into());
             }
-            steps.push("检查网络、代理或 VPN 设置；如果地址指向内网或本机，确认对应服务已经启动并监听正确端口。".into());
-            steps.push("修复网络后点击「重新检测」；面板会自动刷新连接状态。".into());
+            steps.push(tr("检查网络、代理或 VPN 设置；如果地址指向内网或本机，确认对应服务已经启动并监听正确端口。", "Check network, proxy, or VPN settings; if the address points to an intranet or local machine, make sure the service is running and listening on the right port.", "ネットワーク、プロキシ、VPN の設定を確認してください。アドレスが社内ネットワークやローカル マシンを指す場合は、対応するサービスが起動し、正しいポートで待ち受けていることを確認してください。").into());
+            steps.push(tr("修复网络后点击「重新检测」；面板会自动刷新连接状态。", "After fixing the network, click \"Re-check\"; the panel refreshes the connection status automatically.", "ネットワークを修正したら「再チェック」をクリックしてください。パネルが接続状態を自動更新します。").into());
             r.steps = steps;
             r.actions = vec![
-                action("recheck", "重新检测", "primary"),
-                action("search", "搜索解决方法", "secondary"),
-                action("open-docs", "查看 MCP 文档", "secondary"),
+                action("recheck", tr("重新检测", "Re-check", "再チェック"), "primary"),
+                action("search", tr("搜索解决方法", "Search for solutions", "解決方法を検索"), "secondary"),
+                action("open-docs", tr("查看 MCP 文档", "Open MCP docs", "MCP ドキュメントを見る"), "secondary"),
             ];
         }
         "local-service" => {
-            r.title = "本地服务未启动或无法访问".into();
-            r.summary = format!(
-                "{server} 的本地 MCP 服务没有响应：{detail}。通常是配套的后台服务没有运行，或端口未监听。"
-            );
+            r.title = tr("本地服务未启动或无法访问", "Local service not running or unreachable", "ローカル サービスが未起動またはアクセスできません").into();
+            r.summary = tf!("{server} 的本地 MCP 服务没有响应：{detail}。通常是配套的后台服务没有运行，或端口未监听。", "{server}'s local MCP service did not respond: {detail}. Usually the companion background service is not running or the port is not listening.", "{server} のローカル MCP サービスが応答しません：{detail}。通常は付随するバックグラウンド サービスが起動していないか、ポートが待ち受けていません。");
             let mut steps =
-                vec!["确认该 MCP 依赖的本地服务已经启动，并监听配置中的地址和端口。".to_string()];
+                vec![tr("确认该 MCP 依赖的本地服务已经启动，并监听配置中的地址和端口。", "Make sure the local service this MCP depends on is running and listening on the address and port in the configuration.", "この MCP が依存するローカル サービスが起動し、設定のアドレスとポートで待ち受けていることを確認してください。").to_string()];
             if let Some(command) = &command {
-                steps.push(format!(
-                    "配置中的本地命令是 `{command}`；可在终端手动运行它，查看启动日志和报错。"
-                ));
+                steps.push(tf!("配置中的本地命令是 `{command}`；可在终端手动运行它，查看启动日志和报错。", "The local command in the configuration is `{command}`; run it manually in a terminal to see startup logs and errors.", "設定のローカル コマンドは `{command}` です。ターミナルで手動実行して起動ログとエラーを確認できます。"));
             } else {
-                steps.push("打开 OpenCode 配置，查看该服务器的 `command`，在终端手动运行它以查看启动日志。".into());
+                steps.push(tr("打开 OpenCode 配置，查看该服务器的 `command`，在终端手动运行它以查看启动日志。", "Open the OpenCode configuration, find this server's `command`, and run it manually in a terminal to see startup logs.", "OpenCode の設定を開いてこのサーバーの `command` を確認し、ターミナルで手動実行して起動ログを見てください。").into());
             }
-            steps.push("如果它依赖浏览器扩展、桌面客户端或其他后台程序，请先启动对应程序并确认其服务已就绪。".into());
-            steps.push("服务启动后点击「重新检测」；如果仍失败，可以尝试「重新加载配置」或「重启后台服务」。".into());
+            steps.push(tr("如果它依赖浏览器扩展、桌面客户端或其他后台程序，请先启动对应程序并确认其服务已就绪。", "If it depends on a browser extension, desktop client, or other background program, start that program first and make sure its service is ready.", "ブラウザー拡張、デスクトップ クライアント、その他のバックグラウンド プログラムに依存する場合は、先に対応するプログラムを起動し、そのサービスが準備完了であることを確認してください。").into());
+            steps.push(tr("服务启动后点击「重新检测」；如果仍失败，可以尝试「重新加载配置」或「重启后台服务」。", "After the service starts, click \"Re-check\"; if it still fails, try \"Reload configuration\" or \"Restart background service\".", "サービス起動後に「再チェック」をクリックしてください。それでも失敗する場合は「設定を再読み込み」または「バックグラウンド サービスを再起動」を試してください。").into());
             r.steps = steps;
             r.actions = vec![
-                action("recheck", "重新检测", "primary"),
-                action("reload", "重新加载配置", "secondary"),
-                action("restart-service", "重启后台服务", "secondary"),
-                action("search", "搜索解决方法", "secondary"),
-                action("open-docs", "查看 MCP 文档", "secondary"),
+                action("recheck", tr("重新检测", "Re-check", "再チェック"), "primary"),
+                action("reload", tr("重新加载配置", "Reload configuration", "設定を再読み込み"), "secondary"),
+                action("restart-service", tr("重启后台服务", "Restart background service", "バックグラウンド サービスを再起動"), "secondary"),
+                action("search", tr("搜索解决方法", "Search for solutions", "解決方法を検索"), "secondary"),
+                action("open-docs", tr("查看 MCP 文档", "Open MCP docs", "MCP ドキュメントを見る"), "secondary"),
             ];
             r.command = command;
         }
         "local-command" => {
-            r.title = "本地 MCP 命令启动失败".into();
-            r.summary = format!(
-                "{server} 的本地命令无法启动或异常退出：{detail}。可能是命令不存在、参数错误或缺少运行环境。"
-            );
+            r.title = tr("本地 MCP 命令启动失败", "Local MCP command failed to start", "ローカル MCP コマンドの起動に失敗しました").into();
+            r.summary = tf!("{server} 的本地命令无法启动或异常退出：{detail}。可能是命令不存在、参数错误或缺少运行环境。", "{server}'s local command could not start or exited abnormally: {detail}. The command may not exist, the arguments may be wrong, or the runtime environment may be missing.", "{server} のローカル コマンドを起動できないか異常終了しました：{detail}。コマンドが存在しない、引数が誤っている、または実行環境が不足している可能性があります。");
             let mut steps = Vec::new();
             if let Some(command) = &command {
-                steps.push(format!("在终端手动运行配置中的命令，查看完整报错：`{command}`"));
+                steps.push(tf!("在终端手动运行配置中的命令，查看完整报错：`{command}`", "Run the configured command manually in a terminal to see the full error: `{command}`", "設定のコマンドをターミナルで手動実行し、完全なエラーを確認してください：`{command}`"));
             } else {
-                steps.push("打开 OpenCode 配置，检查该服务器的 `command`、参数和环境变量是否正确。".into());
+                steps.push(tr("打开 OpenCode 配置，检查该服务器的 `command`、参数和环境变量是否正确。", "Open the OpenCode configuration and check that this server's `command`, arguments, and environment variables are correct.", "OpenCode の設定を開き、このサーバーの `command`、引数、環境変数が正しいことを確認してください。").into());
             }
-            steps.push("如果是 `npx` / `uvx` 等命令，确认已安装 Node.js 或 Python 且命令在 PATH 中；必要时先手动安装依赖。".into());
-            steps.push("命令本身能正常运行后，点击「重新检测」；如果修改了配置，先点击「重新加载配置」。".into());
+            steps.push(tr("如果是 `npx` / `uvx` 等命令，确认已安装 Node.js 或 Python 且命令在 PATH 中；必要时先手动安装依赖。", "For commands like `npx` / `uvx`, make sure Node.js or Python is installed and the command is in PATH; install dependencies manually if needed.", "`npx` / `uvx` などのコマンドの場合は、Node.js または Python がインストールされ、コマンドが PATH に含まれていることを確認してください。必要なら先に依存関係を手動でインストールしてください。").into());
+            steps.push(tr("命令本身能正常运行后，点击「重新检测」；如果修改了配置，先点击「重新加载配置」。", "Once the command runs normally, click \"Re-check\"; if you changed the configuration, click \"Reload configuration\" first.", "コマンド自体が正常に実行できるようになったら「再チェック」をクリックしてください。設定を変更した場合は、先に「設定を再読み込み」をクリックしてください。").into());
             r.steps = steps;
             r.actions = vec![
-                action("recheck", "重新检测", "primary"),
-                action("reload", "重新加载配置", "secondary"),
-                action("search", "搜索解决方法", "secondary"),
-                action("open-docs", "查看 MCP 文档", "secondary"),
+                action("recheck", tr("重新检测", "Re-check", "再チェック"), "primary"),
+                action("reload", tr("重新加载配置", "Reload configuration", "設定を再読み込み"), "secondary"),
+                action("search", tr("搜索解决方法", "Search for solutions", "解決方法を検索"), "secondary"),
+                action("open-docs", tr("查看 MCP 文档", "Open MCP docs", "MCP ドキュメントを見る"), "secondary"),
             ];
             r.command = command;
         }
         "disabled" => {
-            r.title = "该 MCP 服务器已被禁用".into();
-            r.summary = format!("{server} 在 OpenCode 配置中被禁用（enabled = false），因此不会尝试连接。");
+            r.title = tr("该 MCP 服务器已被禁用", "This MCP server is disabled", "この MCP サーバーは無効になっています").into();
+            r.summary = tf!("{server} 在 OpenCode 配置中被禁用（enabled = false），因此不会尝试连接。", "{server} is disabled in the OpenCode configuration (enabled = false), so no connection is attempted.", "{server} は OpenCode の設定で無効になっている（enabled = false）ため、接続は試行されません。");
             let location = config_path
                 .as_ref()
                 .map(|p| format!("{p} "))
                 .unwrap_or_default();
             r.steps = vec![
-                format!("打开 OpenCode 配置文件 {location}，找到 {server}，把 `enabled` 改为 `true`（或删除 `enabled: false`）。"),
-                "保存文件后点击下方「重新加载配置」，让 OpenCode 重新读取配置。".into(),
-                "配置加载后会自动连接；连接成功时此面板会变为绿色「已连接」。".into(),
+                tf!("打开 OpenCode 配置文件 {location}，找到 {server}，把 `enabled` 改为 `true`（或删除 `enabled: false`）。", "Open the OpenCode configuration file {location}, find {server}, and change `enabled` to `true` (or remove `enabled: false`).", "OpenCode の設定ファイル {location} を開き、{server} を見つけて `enabled` を `true` に変更します（または `enabled: false` を削除します）。"),
+                tr("保存文件后点击下方「重新加载配置」，让 OpenCode 重新读取配置。", "Save the file, then click \"Reload configuration\" below so OpenCode re-reads the configuration.", "ファイルを保存してから下の「設定を再読み込み」をクリックし、OpenCode に設定を再読み取りさせてください。").into(),
+                tr("配置加载后会自动连接；连接成功时此面板会变为绿色「已连接」。", "It connects automatically after the configuration loads; once connected this panel turns green and shows \"Connected\".", "設定の読み込み後に自動で接続します。接続に成功するとこのパネルは緑色の「接続済み」に変わります。").into(),
             ];
             r.actions = vec![
-                action("reload", "重新加载配置", "primary"),
-                action("recheck", "重新检测", "secondary"),
-                action("open-docs", "查看 MCP 文档", "secondary"),
+                action("reload", tr("重新加载配置", "Reload configuration", "設定を再読み込み"), "primary"),
+                action("recheck", tr("重新检测", "Re-check", "再チェック"), "secondary"),
+                action("open-docs", tr("查看 MCP 文档", "Open MCP docs", "MCP ドキュメントを見る"), "secondary"),
             ];
             r.timeout_note = Some(
-                "重新加载后该服务器仍处于禁用状态。请确认配置文件中已把 `enabled` 改为 `true` 并保存，然后再点击「重新加载配置」。"
+                tr("重新加载后该服务器仍处于禁用状态。请确认配置文件中已把 `enabled` 改为 `true` 并保存，然后再点击「重新加载配置」。", "This server is still disabled after reloading. Make sure `enabled` is set to `true` in the configuration file and saved, then click \"Reload configuration\" again.", "再読み込み後もこのサーバーは無効のままです。設定ファイルで `enabled` を `true` に変更して保存したことを確認し、もう一度「設定を再読み込み」をクリックしてください。")
                     .into(),
             );
         }
         "chrome-mcp" => {
-            r.title = "Chrome MCP 桥接服务未运行".into();
-            r.summary = format!(
-                "{server} 依赖 Chrome 扩展和本地桥接服务（默认 http://127.0.0.1:12306/mcp）。当前连接失败：{detail}。按下面步骤安装并启动后即可连接。"
-            );
+            r.title = tr("Chrome MCP 桥接服务未运行", "Chrome MCP bridge service is not running", "Chrome MCP ブリッジ サービスが起動していません").into();
+            r.summary = tf!("{server} 依赖 Chrome 扩展和本地桥接服务（默认 http://127.0.0.1:12306/mcp）。当前连接失败：{detail}。按下面步骤安装并启动后即可连接。", "{server} relies on a Chrome extension and a local bridge service (default http://127.0.0.1:12306/mcp). Connection failed: {detail}. Install and start them as described below to connect.", "{server} は Chrome 拡張とローカル ブリッジ サービス（既定 http://127.0.0.1:12306/mcp）に依存します。現在の接続に失敗しました：{detail}。以下の手順でインストールして起動すると接続できます。");
             r.steps = vec![
-                "下载 Chrome 扩展：点击下方「下载 Chrome 扩展」，在打开的页面下载最新版扩展压缩包并解压到一个不会删除的文件夹。".into(),
-                "在 Chrome 地址栏打开 `chrome://extensions`，开启右上角「开发者模式」，点击「加载已解压的扩展程序」，选择解压后的文件夹（里面应有 manifest.json）。".into(),
-                "安装本地桥接服务（需要 Node.js 20 或更高版本）：在终端执行下方命令。".into(),
-                "如果使用 pnpm 安装或桥接服务没有注册成功，再执行 `mcp-chrome-bridge register`；安装完成后保持 Chrome 打开。".into(),
-                "回到此面板点击「重新检测」；如果仍显示失败，点击「重新加载配置」让 OpenCode 重新连接。".into(),
+                tr("下载 Chrome 扩展：点击下方「下载 Chrome 扩展」，在打开的页面下载最新版扩展压缩包并解压到一个不会删除的文件夹。", "Download the Chrome extension: click \"Download Chrome extension\" below, download the latest extension archive from the page, and extract it to a folder you won't delete.", "Chrome 拡張をダウンロード：下の「Chrome 拡張をダウンロード」をクリックし、開いたページから最新版の拡張アーカイブをダウンロードして、削除しないフォルダーに展開してください。").into(),
+                tr("在 Chrome 地址栏打开 `chrome://extensions`，开启右上角「开发者模式」，点击「加载已解压的扩展程序」，选择解压后的文件夹（里面应有 manifest.json）。", "Open `chrome://extensions` in Chrome, turn on \"Developer mode\" at the top right, click \"Load unpacked\", and select the extracted folder (it should contain manifest.json).", "Chrome のアドレスバーで `chrome://extensions` を開き、右上の「デベロッパー モード」を有効にし、「パッケージ化されていない拡張機能を読み込む」をクリックして、展開したフォルダー（manifest.json が入っているはず）を選択してください。").into(),
+                tr("安装本地桥接服务（需要 Node.js 20 或更高版本）：在终端执行下方命令。", "Install the local bridge service (requires Node.js 20 or later): run the command below in a terminal.", "ローカル ブリッジ サービスをインストールします（Node.js 20 以上が必要）：下のコマンドをターミナルで実行してください。").into(),
+                tr("如果使用 pnpm 安装或桥接服务没有注册成功，再执行 `mcp-chrome-bridge register`；安装完成后保持 Chrome 打开。", "If you installed with pnpm or the bridge did not register, also run `mcp-chrome-bridge register`; keep Chrome open after installation.", "pnpm でインストールした場合やブリッジの登録に失敗した場合は、`mcp-chrome-bridge register` も実行してください。インストール後は Chrome を開いたままにしてください。").into(),
+                tr("回到此面板点击「重新检测」；如果仍显示失败，点击「重新加载配置」让 OpenCode 重新连接。", "Return to this panel and click \"Re-check\"; if it still shows failed, click \"Reload configuration\" to let OpenCode reconnect.", "このパネルに戻って「再チェック」をクリックしてください。それでも失敗と表示される場合は「設定を再読み込み」をクリックして OpenCode に再接続させてください。").into(),
             ];
             r.actions = vec![
-                action("open-chrome-download", "下载 Chrome 扩展", "primary"),
-                action("recheck", "重新检测", "primary"),
-                action("open-chrome-docs", "查看 Chrome MCP 文档", "secondary"),
-                action("reload", "重新加载配置", "secondary"),
-                action("search", "搜索解决方法", "secondary"),
+                action("open-chrome-download", tr("下载 Chrome 扩展", "Download Chrome extension", "Chrome 拡張をダウンロード"), "primary"),
+                action("recheck", tr("重新检测", "Re-check", "再チェック"), "primary"),
+                action("open-chrome-docs", tr("查看 Chrome MCP 文档", "Open Chrome MCP docs", "Chrome MCP ドキュメントを見る"), "secondary"),
+                action("reload", tr("重新加载配置", "Reload configuration", "設定を再読み込み"), "secondary"),
+                action("search", tr("搜索解决方法", "Search for solutions", "解決方法を検索"), "secondary"),
             ];
             r.command = Some("npm install -g mcp-chrome-bridge".into());
             r.timeout_note = Some(
-                "重新加载后仍未连接。请确认 Chrome 已打开、扩展已加载，并且已执行 `npm install -g mcp-chrome-bridge` 安装桥接服务。"
+                tr("重新加载后仍未连接。请确认 Chrome 已打开、扩展已加载，并且已执行 `npm install -g mcp-chrome-bridge` 安装桥接服务。", "Still not connected after reloading. Make sure Chrome is open, the extension is loaded, and the bridge is installed with `npm install -g mcp-chrome-bridge`.", "再読み込み後も接続されていません。Chrome が開いていて拡張が読み込まれ、`npm install -g mcp-chrome-bridge` でブリッジがインストールされていることを確認してください。")
                     .into(),
             );
         }
         _ => {
-            r.title = "无法连接到该 MCP 服务器".into();
-            r.summary = format!("{server} 当前未连接：{detail}。");
+            r.title = tr("无法连接到该 MCP 服务器", "Cannot connect to this MCP server", "この MCP サーバーに接続できません").into();
+            r.summary = tf!("{server} 当前未连接：{detail}。", "{server} is currently not connected: {detail}.", "{server} は現在接続されていません：{detail}。");
             r.steps = vec![
-                "打开 OpenCode 配置，检查该服务器的 `type`、`url` 或 `command` 是否填写正确，并且 `enabled` 不为 `false`。".into(),
-                "已尝试自动重新加载配置；如果仍未连接，点击「重新加载配置」或「重启后台服务」。".into(),
-                "如果问题仍然存在，点击「搜索解决方法」查看该错误的常见处理方式。".into(),
+                tr("打开 OpenCode 配置，检查该服务器的 `type`、`url` 或 `command` 是否填写正确，并且 `enabled` 不为 `false`。", "Open the OpenCode configuration and check that this server's `type`, `url`, or `command` is correct and `enabled` is not `false`.", "OpenCode の設定を開き、このサーバーの `type`、`url`、または `command` が正しく、`enabled` が `false` でないことを確認してください。").into(),
+                tr("已尝试自动重新加载配置；如果仍未连接，点击「重新加载配置」或「重启后台服务」。", "Automatic configuration reload was attempted; if still not connected, click \"Reload configuration\" or \"Restart background service\".", "設定の自動再読み込みを試みました。まだ接続されない場合は「設定を再読み込み」または「バックグラウンド サービスを再起動」をクリックしてください。").into(),
+                tr("如果问题仍然存在，点击「搜索解决方法」查看该错误的常见处理方式。", "If the problem persists, click \"Search for solutions\" to see common ways to handle this error.", "問題が続く場合は「解決方法を検索」をクリックし、このエラーの一般的な対処方法を確認してください。").into(),
             ];
             r.actions = vec![
-                action("reload", "重新加载配置", "primary"),
-                action("restart-service", "重启后台服务", "secondary"),
-                action("recheck", "重新检测", "secondary"),
-                action("open-docs", "查看 MCP 文档", "secondary"),
-                action("search", "搜索解决方法", "secondary"),
+                action("reload", tr("重新加载配置", "Reload configuration", "設定を再読み込み"), "primary"),
+                action("restart-service", tr("重启后台服务", "Restart background service", "バックグラウンド サービスを再起動"), "secondary"),
+                action("recheck", tr("重新检测", "Re-check", "再チェック"), "secondary"),
+                action("open-docs", tr("查看 MCP 文档", "Open MCP docs", "MCP ドキュメントを見る"), "secondary"),
+                action("search", tr("搜索解决方法", "Search for solutions", "解決方法を検索"), "secondary"),
             ];
             r.timeout_note = Some(
-                "重新加载后仍未连接。请检查配置和错误详情，必要时点击「重启后台服务」或搜索该错误的解决方法。"
+                tr("重新加载后仍未连接。请检查配置和错误详情，必要时点击「重启后台服务」或搜索该错误的解决方法。", "Still not connected after reloading. Check the configuration and error details; if needed, click \"Restart background service\" or search for this error.", "再読み込み後も接続されていません。設定とエラーの詳細を確認し、必要なら「バックグラウンド サービスを再起動」をクリックするか、このエラーの解決方法を検索してください。")
                     .into(),
             );
         }
@@ -1171,7 +1252,7 @@ fn output_failure(output: &ProcessOutput) -> String {
         ""
     };
     if detail.is_empty() {
-        format!("退出码 {:?}", output.status)
+        tf!("退出码 {:?}", "Exit code {:?}", "終了コード {:?}", output.status)
     } else {
         truncate(detail, 300)
     }
@@ -1180,7 +1261,7 @@ fn output_failure(output: &ProcessOutput) -> String {
 /// Runs `opencode reload` so the background service re-reads MCP configs and
 /// reconnects. Returns a short failure message on error.
 fn reload_opencode(ctx: &Invocation) -> Result<(), String> {
-    match run_opencode(ctx, "重新加载 OpenCode 配置", &["reload"]) {
+    match run_opencode(ctx, tr("重新加载 OpenCode 配置", "Reload OpenCode configuration", "OpenCode の設定を再読み込み"), &["reload"]) {
         Ok(output) if output.status == Some(0) => Ok(()),
         Ok(output) => Err(output_failure(&output)),
         Err(e) => Err(e.to_string()),
@@ -1188,7 +1269,7 @@ fn reload_opencode(ctx: &Invocation) -> Result<(), String> {
 }
 
 fn restart_service(ctx: &Invocation) -> Result<(), String> {
-    match run_opencode(ctx, "重启 OpenCode 后台服务", &["service", "restart"]) {
+    match run_opencode(ctx, tr("重启 OpenCode 后台服务", "Restart OpenCode background service", "OpenCode バックグラウンド サービスを再起動"), &["service", "restart"]) {
         Ok(output) if output.status == Some(0) => Ok(()),
         Ok(output) => Err(output_failure(&output)),
         Err(e) => Err(e.to_string()),
@@ -1264,6 +1345,13 @@ fn action_result(
         ok,
         message: message.into(),
         wait_seconds,
+        tone: if !ok {
+            "err"
+        } else if wait_seconds.is_some() {
+            "info"
+        } else {
+            "ok"
+        },
     }
 }
 
@@ -1274,17 +1362,17 @@ fn handle_fix(server: &str, ctx: &Invocation) -> (Snapshot, Remediation) {
     if !snapshot.ok {
         let mut rem = Remediation::new(server, "generic");
         rem.status = "failed";
-        rem.title = "无法读取 MCP 状态".into();
+        rem.title = tr("无法读取 MCP 状态", "Cannot read MCP status", "MCP の状態を読み取れません").into();
         rem.summary = snapshot
             .error
             .clone()
-            .unwrap_or_else(|| "读取 MCP 状态失败，暂时无法诊断。".into());
+            .unwrap_or_else(|| tr("读取 MCP 状态失败，暂时无法诊断。", "Reading MCP status failed; diagnosis is unavailable for now.", "MCP の状態の読み取りに失敗しました。現在は診断できません。").into());
         rem.steps = vec![
-            "先按上方提示解决读取状态的问题（例如授予权限或检查 opencode），然后点击「重新检测」。".into(),
+            tr("先按上方提示解决读取状态的问题（例如授予权限或检查 opencode），然后点击「重新检测」。", "First resolve the status reading problem shown above (e.g. grant permission or check opencode), then click \"Re-check\".", "まず上の案内に従って状態読み取りの問題を解決し（権限の付与や opencode の確認など）、「再チェック」をクリックしてください。").into(),
         ];
         rem.actions = vec![
-            action("recheck", "重新检测", "primary"),
-            action("open-permissions", "打开权限设置", "secondary"),
+            action("recheck", tr("重新检测", "Re-check", "再チェック"), "primary"),
+            action("open-permissions", tr("打开权限设置", "Open permission settings", "権限設定を開く"), "secondary"),
         ];
         rem.note = snapshot.hint.clone();
         return (snapshot, rem);
@@ -1297,40 +1385,40 @@ fn handle_fix(server: &str, ctx: &Invocation) -> (Snapshot, Remediation) {
         .cloned()
     else {
         let mut rem = Remediation::new(server, "generic");
-        rem.title = "未找到该 MCP 服务器".into();
-        rem.summary = format!("当前 `opencode mcp list` 的输出中没有名为 {server} 的服务器。");
+        rem.title = tr("未找到该 MCP 服务器", "MCP server not found", "MCP サーバーが見つかりません").into();
+        rem.summary = tf!("当前 `opencode mcp list` 的输出中没有名为 {server} 的服务器。", "The current `opencode mcp list` output has no server named {server}.", "現在の `opencode mcp list` の出力に {server} という名前のサーバーはありません。");
         rem.steps = vec![
-            "确认服务器名称拼写与 OpenCode 配置中的名称完全一致。".into(),
-            "如果刚刚修改过配置，点击「重新加载配置」后再检测。".into(),
+            tr("确认服务器名称拼写与 OpenCode 配置中的名称完全一致。", "Make sure the server name matches the name in the OpenCode configuration exactly.", "サーバー名が OpenCode の設定内の名前と完全に一致することを確認してください。").into(),
+            tr("如果刚刚修改过配置，点击「重新加载配置」后再检测。", "If you just changed the configuration, click \"Reload configuration\" and then check again.", "設定を変更したばかりの場合は、「設定を再読み込み」をクリックしてから再度確認してください。").into(),
         ];
         rem.actions = vec![
-            action("reload", "重新加载配置", "primary"),
-            action("recheck", "重新检测", "secondary"),
-            action("open-docs", "查看 MCP 文档", "secondary"),
+            action("reload", tr("重新加载配置", "Reload configuration", "設定を再読み込み"), "primary"),
+            action("recheck", tr("重新检测", "Re-check", "再チェック"), "secondary"),
+            action("open-docs", tr("查看 MCP 文档", "Open MCP docs", "MCP ドキュメントを見る"), "secondary"),
         ];
-        rem.timeout_note = Some("重新加载后仍未找到该服务器。请检查 OpenCode 配置中的服务器名称和层级（mcp.servers）。".into());
+        rem.timeout_note = Some(tr("重新加载后仍未找到该服务器。请检查 OpenCode 配置中的服务器名称和层级（mcp.servers）。", "The server is still not found after reloading. Check the server name and nesting (mcp.servers) in the OpenCode configuration.", "再読み込み後もこのサーバーは見つかりません。OpenCode の設定でサーバー名と階層（mcp.servers）を確認してください。").into());
         return (snapshot, rem);
     };
 
     if entry.state == "connected" {
         let mut rem = Remediation::new(server, "connected");
         rem.status = "connected";
-        rem.title = "已连接".into();
-        rem.summary = format!("{server} 已成功连接，无需修复。");
+        rem.title = tr("已连接", "Connected", "接続済み").into();
+        rem.summary = tf!("{server} 已成功连接，无需修复。", "{server} is connected successfully; no fix is needed.", "{server} は正常に接続されています。修復は不要です。");
         return (snapshot, rem);
     }
 
     if entry.state == "pending" {
         let mut rem = Remediation::new(server, "pending");
         rem.status = "waiting";
-        rem.title = "正在连接…".into();
-        rem.summary = format!("{server} 正在连接中，稍等片刻，状态会自动更新。");
-        rem.note = Some("OpenCode 正在尝试连接该服务器。".into());
+        rem.title = tr("正在连接…", "Connecting…", "接続中…").into();
+        rem.summary = tf!("{server} 正在连接中，稍等片刻，状态会自动更新。", "{server} is connecting; wait a moment and the status updates automatically.", "{server} は接続中です。少し待つと状態が自動で更新されます。");
+        rem.note = Some(tr("OpenCode 正在尝试连接该服务器。", "OpenCode is trying to connect to this server.", "OpenCode がこのサーバーへの接続を試みています。").into());
         rem.timeout_note = Some(
-            "仍在连接中。如果长时间没有变为已连接，请检查 OpenCode 后台服务，或点击「重新检测」。".into(),
+            tr("仍在连接中。如果长时间没有变为已连接，请检查 OpenCode 后台服务，或点击「重新检测」。", "Still connecting. If it does not become connected for a long time, check the OpenCode background service or click \"Re-check\".", "まだ接続中です。長時間接続済みにならない場合は、OpenCode バックグラウンド サービスを確認するか「再チェック」をクリックしてください。").into(),
         );
         rem.wait_seconds = Some(8);
-        rem.actions = vec![action("recheck", "重新检测", "secondary")];
+        rem.actions = vec![action("recheck", tr("重新检测", "Re-check", "再チェック"), "secondary")];
         return (snapshot, rem);
     }
 
@@ -1344,19 +1432,15 @@ fn handle_fix(server: &str, ctx: &Invocation) -> (Snapshot, Remediation) {
     match category {
         "oauth" => {
             let args = vec!["mcp".to_string(), "auth".to_string(), server.to_string()];
-            let title = format!("MCP 认证 - {server}");
+            let title = tf!("MCP 认证 - {server}", "MCP auth - {server}", "MCP 認証 - {server}");
             match host::open_terminal(&title, PROGRAM, &args) {
                 Ok(()) => {
                     rem.status = "waiting";
                     rem.wait_seconds = Some(180);
-                    rem.note = Some(format!(
-                        "已在集成终端启动 `opencode mcp auth {server}`。请在终端中完成浏览器授权；授权成功后此面板会自动变为「已连接」。"
-                    ));
+                    rem.note = Some(tf!("已在集成终端启动 `opencode mcp auth {server}`。请在终端中完成浏览器授权；授权成功后此面板会自动变为「已连接」。", "Started `opencode mcp auth {server}` in the integrated terminal. Complete browser authorization in the terminal; once it succeeds this panel becomes \"Connected\" automatically.", "統合ターミナルで `opencode mcp auth {server}` を起動しました。ターミナルでブラウザー認証を完了してください。成功するとこのパネルは自動で「接続済み」になります。"));
                 }
                 Err(e) => {
-                    rem.note = Some(format!(
-                        "无法自动打开集成终端（{e}）。请在 OpenCode 终端手动运行 `opencode mcp auth {server}`，完成后点击「重新检测」。"
-                    ));
+                    rem.note = Some(tf!("无法自动打开集成终端（{e}）。请在 OpenCode 终端手动运行 `opencode mcp auth {server}`，完成后点击「重新检测」。", "Could not open the integrated terminal automatically ({e}). Run `opencode mcp auth {server}` manually in the OpenCode terminal, then click \"Re-check\".", "統合ターミナルを自動で開けませんでした（{e}）。OpenCode ターミナルで `opencode mcp auth {server}` を手動実行し、完了後に「再チェック」をクリックしてください。"));
                 }
             }
         }
@@ -1365,13 +1449,13 @@ fn handle_fix(server: &str, ctx: &Invocation) -> (Snapshot, Remediation) {
                 rem.status = "waiting";
                 rem.wait_seconds = Some(15);
                 rem.note =
-                    Some("已自动重新加载 OpenCode 配置，正在等待状态更新…（通常几秒内完成）".into());
+                    Some(tr("已自动重新加载 OpenCode 配置，正在等待状态更新…（通常几秒内完成）", "Reloaded the OpenCode configuration automatically; waiting for the status update… (usually takes a few seconds)", "OpenCode の設定を自動で再読み込みしました。状態の更新を待っています…（通常数秒で完了）").into());
             }
             Err(message) => {
-                rem.note = Some(format!("自动重新加载失败：{message}。请按下方步骤处理后重试。"));
+                rem.note = Some(tf!("自动重新加载失败：{message}。请按下方步骤处理后重试。", "Automatic reload failed: {message}. Follow the steps below, then try again.", "自動再読み込みに失敗しました：{message}。下の手順で対処してから再試行してください。"));
                 if let Some(first) = rem.actions.first_mut() {
                     if first.id == "reload" {
-                        first.label = "重试重新加载".into();
+                        first.label = tr("重试重新加载", "Retry reload", "再読み込みを再試行").into();
                     }
                 }
             }
@@ -1392,7 +1476,7 @@ fn handle_fix_action(
     match action_id {
         "auth-terminal" => {
             let args = vec!["mcp".to_string(), "auth".to_string(), server.to_string()];
-            let title = format!("MCP 认证 - {server}");
+            let title = tf!("MCP 认证 - {server}", "MCP auth - {server}", "MCP 認証 - {server}");
             match host::open_terminal(&title, PROGRAM, &args) {
                 Ok(()) => (
                     None,
@@ -1400,7 +1484,7 @@ fn handle_fix_action(
                         server,
                         action_id,
                         true,
-                        format!("已在集成终端启动 `opencode mcp auth {server}`，请在终端中完成授权；授权成功后面板会自动变为「已连接」。"),
+                        tf!("已在集成终端启动 `opencode mcp auth {server}`，请在终端中完成授权；授权成功后面板会自动变为「已连接」。", "Started `opencode mcp auth {server}` in the integrated terminal; complete authorization there. Once it succeeds the panel becomes \"Connected\" automatically.", "統合ターミナルで `opencode mcp auth {server}` を起動しました。ターミナルで認証を完了してください。成功するとパネルは自動で「接続済み」になります。"),
                         Some(180),
                     ),
                 ),
@@ -1410,7 +1494,7 @@ fn handle_fix_action(
                         server,
                         action_id,
                         false,
-                        format!("无法打开集成终端：{e}。请在终端手动运行 `opencode mcp auth {server}`。"),
+                        tf!("无法打开集成终端：{e}。请在终端手动运行 `opencode mcp auth {server}`。", "Could not open the integrated terminal: {e}. Run `opencode mcp auth {server}` manually in a terminal.", "統合ターミナルを開けませんでした：{e}。ターミナルで `opencode mcp auth {server}` を手動実行してください。"),
                         None,
                     ),
                 ),
@@ -1423,13 +1507,13 @@ fn handle_fix_action(
                     server,
                     action_id,
                     true,
-                    "已重新加载 OpenCode 配置，正在等待状态更新…",
+                    tr("已重新加载 OpenCode 配置，正在等待状态更新…", "Reloaded the OpenCode configuration; waiting for the status update…", "OpenCode の設定を再読み込みしました。状態の更新を待っています…"),
                     Some(15),
                 ),
             ),
             Err(message) => (
                 None,
-                action_result(server, action_id, false, format!("重新加载失败：{message}"), None),
+                action_result(server, action_id, false, tf!("重新加载失败：{message}", "Reload failed: {message}", "再読み込みに失敗しました：{message}"), None),
             ),
         },
         "restart-service" => match restart_service(ctx) {
@@ -1439,7 +1523,7 @@ fn handle_fix_action(
                     server,
                     action_id,
                     true,
-                    "已重启 OpenCode 后台服务，正在等待状态更新…",
+                    tr("已重启 OpenCode 后台服务，正在等待状态更新…", "Restarted the OpenCode background service; waiting for the status update…", "OpenCode バックグラウンド サービスを再起動しました。状態の更新を待っています…"),
                     Some(20),
                 ),
             ),
@@ -1449,7 +1533,7 @@ fn handle_fix_action(
                     server,
                     action_id,
                     false,
-                    format!("重启后台服务失败：{message}"),
+                    tf!("重启后台服务失败：{message}", "Failed to restart the background service: {message}", "バックグラウンド サービスの再起動に失敗しました：{message}"),
                     None,
                 ),
             ),
@@ -1457,7 +1541,7 @@ fn handle_fix_action(
         "open-docs" => match host::open_url(OPENCODE_DOCS_URL) {
             Ok(()) => (
                 None,
-                action_result(server, action_id, true, "已在浏览器打开 OpenCode MCP 文档。", None),
+                action_result(server, action_id, true, tr("已在浏览器打开 OpenCode MCP 文档。", "Opened the OpenCode MCP docs in your browser.", "ブラウザーで OpenCode MCP ドキュメントを開きました。"), None),
             ),
             Err(e) => (
                 None,
@@ -1465,7 +1549,7 @@ fn handle_fix_action(
                     server,
                     action_id,
                     false,
-                    format!("无法打开浏览器：{e}。文档地址：{OPENCODE_DOCS_URL}"),
+                    tf!("无法打开浏览器：{e}。文档地址：{OPENCODE_DOCS_URL}", "Could not open the browser: {e}. Docs URL: {OPENCODE_DOCS_URL}", "ブラウザーを開けませんでした：{e}。ドキュメントの URL：{OPENCODE_DOCS_URL}"),
                     None,
                 ),
             ),
@@ -1473,7 +1557,7 @@ fn handle_fix_action(
         "open-chrome-docs" => match host::open_url(CHROME_DOCS_URL) {
             Ok(()) => (
                 None,
-                action_result(server, action_id, true, "已在浏览器打开 Chrome MCP 文档。", None),
+                action_result(server, action_id, true, tr("已在浏览器打开 Chrome MCP 文档。", "Opened the Chrome MCP docs in your browser.", "ブラウザーで Chrome MCP ドキュメントを開きました。"), None),
             ),
             Err(e) => (
                 None,
@@ -1481,7 +1565,7 @@ fn handle_fix_action(
                     server,
                     action_id,
                     false,
-                    format!("无法打开浏览器：{e}。文档地址：{CHROME_DOCS_URL}"),
+                    tf!("无法打开浏览器：{e}。文档地址：{CHROME_DOCS_URL}", "Could not open the browser: {e}. Docs URL: {CHROME_DOCS_URL}", "ブラウザーを開けませんでした：{e}。ドキュメントの URL：{CHROME_DOCS_URL}"),
                     None,
                 ),
             ),
@@ -1493,7 +1577,7 @@ fn handle_fix_action(
                     server,
                     action_id,
                     true,
-                    "已在浏览器打开 Chrome 扩展下载页（GitHub Releases）。",
+                    tr("已在浏览器打开 Chrome 扩展下载页（GitHub Releases）。", "Opened the Chrome extension download page (GitHub Releases) in your browser.", "ブラウザーで Chrome 拡張のダウンロード ページ（GitHub Releases）を開きました。"),
                     None,
                 ),
             ),
@@ -1503,7 +1587,7 @@ fn handle_fix_action(
                     server,
                     action_id,
                     false,
-                    format!("无法打开浏览器：{e}。下载地址：{CHROME_DOWNLOAD_URL}"),
+                    tf!("无法打开浏览器：{e}。下载地址：{CHROME_DOWNLOAD_URL}", "Could not open the browser: {e}. Download URL: {CHROME_DOWNLOAD_URL}", "ブラウザーを開けませんでした：{e}。ダウンロード URL：{CHROME_DOWNLOAD_URL}"),
                     None,
                 ),
             ),
@@ -1523,9 +1607,7 @@ fn handle_fix_action(
                         server,
                         action_id,
                         true,
-                        format!(
-                            "即将在浏览器打开 Bing 搜索「{query}」。仅发送这条固定关键词，不包含服务器名称、错误详情、URL 或任何本地配置。"
-                        ),
+                        tf!("即将在浏览器打开 Bing 搜索「{query}」。仅发送这条固定关键词，不包含服务器名称、错误详情、URL 或任何本地配置。", "Opening a Bing search for \"{query}\" in your browser. Only this fixed keyword is sent; no server names, error details, URLs, or local configuration are included.", "ブラウザーで Bing 検索「{query}」を開きます。送信するのはこの固定キーワードのみで、サーバー名、エラーの詳細、URL、ローカル設定は含みません。"),
                         None,
                     ),
                 ),
@@ -1535,7 +1617,7 @@ fn handle_fix_action(
                         server,
                         action_id,
                         false,
-                        format!("无法打开浏览器：{e}。搜索地址：{url}"),
+                        tf!("无法打开浏览器：{e}。搜索地址：{url}", "Could not open the browser: {e}. Search URL: {url}", "ブラウザーを開けませんでした：{e}。検索 URL：{url}"),
                         None,
                     ),
                 ),
@@ -1544,8 +1626,7 @@ fn handle_fix_action(
         "recheck" => {
             let snapshot = collect_snapshot(ctx);
             let message = if !snapshot.ok {
-                format!(
-                    "重新检测失败：{}",
+                tf!("重新检测失败：{}", "Re-check failed: {}", "再チェックに失敗しました：{}",
                     snapshot.error.clone().unwrap_or_default()
                 )
             } else if snapshot
@@ -1553,34 +1634,44 @@ fn handle_fix_action(
                 .iter()
                 .any(|entry| entry.name == server && entry.state == "connected")
             {
-                format!("{server} 已连接成功！")
+                tf!("{server} 已连接成功！", "{server} connected successfully!", "{server} は接続に成功しました！")
             } else if let Some(entry) = snapshot.servers.iter().find(|entry| entry.name == server) {
-                format!(
-                    "{server} 仍未连接：{}（{}）",
+                tf!("{server} 仍未连接：{}（{}）", "{server} is still not connected: {} ({})", "{server} はまだ接続されていません：{}（{}）",
                     truncate(&entry.detail, 140),
                     entry.state
                 )
             } else {
-                format!("当前列表中没有找到 {server}。")
+                tf!("当前列表中没有找到 {server}。", "{server} was not found in the current list.", "現在のリストに {server} が見つかりません。")
             };
+            let connected = snapshot.ok
+                && snapshot
+                    .servers
+                    .iter()
+                    .any(|entry| entry.name == server && entry.state == "connected");
             (
                 Some(snapshot),
-                action_result(server, action_id, true, message, None),
+                {
+                    let mut result = action_result(server, action_id, true, message, None);
+                    if !connected {
+                        result.tone = "warn";
+                    }
+                    result
+                },
             )
         }
         "open-permissions" => match host::open_permissions() {
             Ok(()) => (
                 None,
-                action_result(server, action_id, true, "已打开插件权限设置。", None),
+                action_result(server, action_id, true, tr("已打开插件权限设置。", "Opened the plugin permission settings.", "プラグインの権限設定を開きました。"), None),
             ),
             Err(e) => (
                 None,
-                action_result(server, action_id, false, format!("无法打开权限设置：{e}"), None),
+                action_result(server, action_id, false, tf!("无法打开权限设置：{e}", "Could not open permission settings: {e}", "権限設定を開けませんでした：{e}"), None),
             ),
         },
         other => (
             None,
-            action_result(server, other, false, format!("不支持的修复操作：{other}"), None),
+            action_result(server, other, false, tf!("不支持的修复操作：{other}", "Unsupported fix action: {other}", "サポートされていない修復操作：{other}"), None),
         ),
     }
 }
@@ -1611,6 +1702,15 @@ fn handle_message(text: &str, ctx: &Invocation) {
         .get("type")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    if kind == "set-lang" {
+        if let Some(next) = message.get("lang").and_then(Value::as_str).and_then(Lang::parse) {
+            set_lang(next);
+            let _ = host::storage::set(LANG_STORAGE_KEY, next.code());
+            post_json(&collect_snapshot(ctx));
+        }
+        return;
+    }
+    apply_message_lang(&message);
     match kind {
         "hello" | "refresh" => post_json(&collect_snapshot(ctx)),
         "open-permissions" => {
@@ -1655,25 +1755,25 @@ fn handle_message(text: &str, ctx: &Invocation) {
 }
 
 fn permission_hint() -> String {
-    "请在 设置 → 插件 → MCP Status 的「权限」中允许运行 opencode（process:opencode），然后点击刷新。\n如果运行仍然失败，请在同一页面为 opencode 选择可执行文件：\nC:\\Program Files\\nodejs\\node_modules\\@opencode\\cli\\bin\\opencode.exe".to_string()
+    tr("请在 设置 → 插件 → MCP Status 的「权限」中允许运行 opencode（process:opencode），然后点击刷新。\n如果运行仍然失败，请在同一页面为 opencode 选择可执行文件：\nC:\\Program Files\\nodejs\\node_modules\\@opencode\\cli\\bin\\opencode.exe", "Allow running opencode (process:opencode) in Settings → Plugins → MCP Status → Permissions, then click Refresh.\nIf it still fails, choose the opencode executable on the same page:\nC:\\Program Files\\nodejs\\node_modules\\@opencode\\cli\\bin\\opencode.exe", "設定 → プラグイン → MCP Status の「権限」で opencode（process:opencode）の実行を許可してから、更新をクリックしてください。\nそれでも失敗する場合は、同じページで opencode 実行ファイルを選択してください：\nC:\\Program Files\\nodejs\\node_modules\\@opencode\\cli\\bin\\opencode.exe").to_string()
 }
 
 fn command_hint() -> String {
-    "请在终端运行 `opencode mcp list` 检查 OpenCode 的 MCP 配置和网络是否正常，然后点击刷新。".to_string()
+    tr("请在终端运行 `opencode mcp list` 检查 OpenCode 的 MCP 配置和网络是否正常，然后点击刷新。", "Run `opencode mcp list` in a terminal to check OpenCode's MCP configuration and network, then click Refresh.", "ターミナルで `opencode mcp list` を実行し、OpenCode の MCP 設定とネットワークが正常か確認してから、更新をクリックしてください。").to_string()
 }
 
 fn run_error(e: Error) -> (String, String) {
     match e {
         Error::Denied(cap) => (
-            format!("权限被拒绝：{cap}"),
+            tf!("权限被拒绝：{cap}", "Permission denied: {cap}", "権限が拒否されました：{cap}"),
             permission_hint(),
         ),
         Error::NotFound(message) => (
-            format!("找不到 opencode 可执行文件：{message}"),
-            "请在 设置 → 插件 → MCP Status 中为 process:opencode 选择 opencode 可执行文件（通常是 node_modules\\@opencode\\cli\\bin\\opencode.exe），然后点击刷新。".to_string(),
+            tf!("找不到 opencode 可执行文件：{message}", "opencode executable not found: {message}", "opencode 実行ファイルが見つかりません：{message}"),
+            tr("请在 设置 → 插件 → MCP Status 中为 process:opencode 选择 opencode 可执行文件（通常是 node_modules\\@opencode\\cli\\bin\\opencode.exe），然后点击刷新。", "Choose the opencode executable for process:opencode in Settings → Plugins → MCP Status (usually node_modules\\@opencode\\cli\\bin\\opencode.exe), then click Refresh.", "設定 → プラグイン → MCP Status で process:opencode 用の opencode 実行ファイル（通常は node_modules\\@opencode\\cli\\bin\\opencode.exe）を選択してから、更新をクリックしてください。").to_string(),
         ),
         other => (
-            format!("运行 opencode mcp list 失败：{other}"),
+            tf!("运行 opencode mcp list 失败：{other}", "Failed to run opencode mcp list: {other}", "opencode mcp list の実行に失敗しました：{other}"),
             permission_hint(),
         ),
     }
@@ -1902,7 +2002,7 @@ impl Plugin for McpStatusPlugin {
             }
             "refresh" => {
                 host::refresh_view(VIEW_ID);
-                Ok(Some("已请求刷新 MCP 状态".into()))
+                Ok(Some(tr("已请求刷新 MCP 状态", "Requested an MCP status refresh", "MCP 状態の更新を要求しました").into()))
             }
             _ => Err(Error::NotFound(format!("command {id}"))),
         }
@@ -1916,7 +2016,7 @@ impl Views for McpStatusPlugin {
         _viewport: Option<Viewport>,
         _ctx: &Invocation,
     ) -> Result<View, Error> {
-        Ok(View::message("正在读取 MCP 状态…"))
+        Ok(View::message(tr("正在读取 MCP 状态…", "Reading MCP status…", "MCP の状態を読み取り中…")))
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
@@ -2018,6 +2118,19 @@ mod tests {
             "urls": ["http://127.0.0.1:28894"],
             "paths": { "tmp": "C:/tmp/opencode" }
         })
+    }
+
+    #[test]
+    fn readiness_titles_follow_selected_language() {
+        set_lang(Lang::En);
+        let ready = readiness_from_probes(None, None, None, None, None);
+        assert!(ready.title.contains("OpenCode service is not ready"), "{}", ready.title);
+        set_lang(Lang::Ja);
+        let ready = readiness_from_probes(None, None, None, None, None);
+        assert!(ready.title.contains("準備できていません"), "{}", ready.title);
+        set_lang(Lang::Zh);
+        let ready = readiness_from_probes(None, None, None, None, None);
+        assert!(ready.title.contains("服务未就绪"), "{}", ready.title);
     }
 
     #[test]
