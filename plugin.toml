@@ -17,7 +17,7 @@ required = ["process:opencode", "project.read"]
 optional = ["storage"]
 
 [capabilities.reasons]
-"process:opencode" = "Runs only OpenCode's read-only queries: `opencode --version` (to adapt to the installed CLI generation), `opencode mcp list`, `opencode debug config`, `opencode api GET /api/info|/api/config|/api/mcp|/api/session/active` (OpenCode v2 only); repairs use `opencode reload` or `opencode service restart` (v2 only; v1 users get restart-the-session guidance instead); re-auth opens `opencode mcp auth <server>` in the terminal. Runs no other program, changes no files, uploads no data. Source: github.com/congmingdexiong/openidea-mcp-status (MIT)."
+"process:opencode" = "Runs only OpenCode's read-only queries: `opencode --version` (detect v1/v2), `opencode mcp list`, `opencode debug config`, `opencode api GET /api/info|/api/config|/api/mcp|/api/session/active` (v2 only); repairs run `opencode reload` or `opencode service restart` (v2 only; v1 users restart the session instead); re-auth opens `opencode mcp auth <server>` in the terminal. No other program, no file changes, no uploads. Source: github.com/congmingdexiong/openidea-mcp-status (MIT)."
 "project.read" = "Reads only the current project's root path, used as the working directory for the commands above and to match the OpenCode session per project; it does not read file contents."
 "storage" = "Remembers the panel language you choose (中文 / English / 日本語)."
 
