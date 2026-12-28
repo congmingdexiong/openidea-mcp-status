@@ -4,11 +4,13 @@ English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
 **OpenCode-only plugin.** This plugin is built specifically for [OpenCode](https://opencode.ai/docs/): it queries the `opencode` CLI and its local service to report MCP connection status and session readiness. It does not read, manage, or monitor MCP servers for any other tool or agent, and it does nothing without OpenCode installed.
 
+**Compatible with OpenCode v1 and v2.** The plugin runs `opencode --version` (cached for 10 minutes) and adapts its probes: on v2 it reads the background service API (`opencode api GET /api/...`) and uses `opencode reload` / `opencode service restart` for repairs; on v1 — which has no background service API or those commands — readiness is derived from `opencode mcp list` and repair guidance says to restart the session (or `opencode serve`) instead of dead-end v2-only commands. On a CLI too old to probe, the banner explains the upgrade path (`opencode upgrade`).
+
 In the OpenIDEA right sidebar, it shows **OpenCode session readiness (READY / loading / busy / not ready)** and the **connection status of each MCP server**, with failure diagnosis and one-click repair guidance.
 
 - Top banner tells you whether the current session is ready for a question: `READY · ready to ask` / `LOADING · loading configuration…` / `BUSY · the current session is replying` / `NOT READY · OpenCode service is not ready`
 - Below it, every MCP server is listed with its connection status, error details, repair steps, and automatic refresh
-- Automatically checks every **10 minutes** by default; click **Refresh** or **Re-check** to check immediately
+- Automatically checks every **10 minutes** by default; click **Refresh** or **Re-check** to check immediately. While the panel is not READY (or right after a repair action) it re-probes every few seconds, and focusing the window re-probes immediately if the last check is stale
 - Panel UI available in **Chinese, English, and Japanese**: pick the language from the selector in the panel toolbar; the choice is remembered for future opens and can be changed at any time
 
 ## Requirements
@@ -70,7 +72,7 @@ This plugin asks OpenIDEA for the following capabilities, all used only to displ
 
 | Capability | Purpose | Fixed commands it runs |
 | --- | --- | --- |
-| `process:opencode` | Read OpenCode MCP connection status and session readiness | `opencode mcp list`, `opencode api GET /api/info`, `/api/config`, `/api/mcp`, `/api/session/active`; additionally `opencode debug config`, `opencode reload`, `opencode service restart` only when you trigger a repair action, and `opencode mcp auth <server>` opened in the integrated terminal for you to complete authorization |
+| `process:opencode` | Read OpenCode MCP connection status and session readiness | `opencode --version` (detect v1/v2), `opencode mcp list`, `opencode api GET /api/info`, `/api/config`, `/api/mcp`, `/api/session/active` (v2 only); additionally `opencode debug config`, `opencode reload`, `opencode service restart` only when you trigger a repair action (v2 only; on v1 the guidance is to restart the session instead), and `opencode mcp auth <server>` opened in the integrated terminal for you to complete authorization |
 | `project.read` | Find the current project root path so commands run in that project directory and sessions can be matched per project | No file contents are read |
 | `storage` | Remember the panel language you choose (中文 / English / 日本語) | None |
 

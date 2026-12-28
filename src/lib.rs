@@ -1,15 +1,20 @@
 //! Right-sidebar panel that shows the connection status of the MCP servers
 //! configured for OpenCode (`opencode mcp list`).
 //!
+//! Both OpenCode CLI generations are supported: `opencode --version` decides
+//! between v2 service probes (`opencode api GET ...`) and the v1 fallback that
+//! derives readiness from the `mcp list` result itself.
+//!
 //! The web page lives in `web/index.html` and talks to this component through
 //! `window.openidea.postMessage` / `onMessage`.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
-    Context, Error, Invocation, Plugin, ProcessOutput, ProgramState, host, register_plugin,
+    Context, Error, Invocation, LogLevel, Plugin, ProcessOutput, ProgramState, host, register_plugin,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -112,6 +117,121 @@ fn apply_message_lang(message: &Value) {
 const VIEW_ID: &str = "mcp-status";
 const PROGRAM: &str = "opencode";
 const MAX_RAW_CHARS: usize = 6000;
+
+/// Which major OpenCode CLI generation is installed. Both are supported:
+///
+/// - v2 has `opencode api` (background service probes), `opencode service`
+///   and `opencode reload`.
+/// - v1 only has `mcp list`, `mcp auth` and `debug config`; there is no
+///   background service API, so readiness is derived from the `mcp list`
+///   result and repair guidance avoids the v2-only commands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CliKind {
+    V1,
+    V2,
+    Unknown,
+}
+
+impl CliKind {
+    fn code(self) -> &'static str {
+        match self {
+            CliKind::V1 => "v1",
+            CliKind::V2 => "v2",
+            CliKind::Unknown => "unknown",
+        }
+    }
+}
+
+/// The detected CLI generation plus its version string (e.g. `1.18.30`).
+#[derive(Clone, Debug)]
+struct CliVersion {
+    kind: CliKind,
+    version: Option<String>,
+}
+
+impl CliVersion {
+    fn version_str(&self) -> Option<&str> {
+        self.version.as_deref()
+    }
+}
+
+const CLI_KIND_TTL_MS: u64 = 600_000; // re-detect at most every 10 minutes
+
+thread_local! {
+    /// Cached CLI detection: (kind, version, epoch milliseconds when detected).
+    static CLI_KIND: Cell<Option<(CliKind, Option<String>, u64)>> = Cell::new(None);
+}
+
+fn epoch_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Parses `1.18.30` / `2.4.3` / `2.4.3-beta.1` into the CLI generation.
+fn cli_kind_from_version(text: &str) -> CliKind {
+    let token = text.trim().split_whitespace().next().unwrap_or("");
+    let major = token.trim_start_matches('v').split('.').next().unwrap_or("");
+    match major.parse::<u32>() {
+        Ok(1) => CliKind::V1,
+        Ok(2) => CliKind::V2,
+        _ => CliKind::Unknown,
+    }
+}
+
+/// Detects the installed CLI generation via `opencode --version`, cached for
+/// [`CLI_KIND_TTL_MS`]. Never fails: an undetectable CLI becomes `Unknown`
+/// and callers fall back to the v2 probes.
+fn detect_cli(ctx: &Invocation) -> CliVersion {
+    let now = epoch_millis();
+    let cached = CLI_KIND.with(|cell| {
+        let current = cell.take();
+        let hit = current
+            .as_ref()
+            .filter(|(_, _, at)| now.saturating_sub(*at) < CLI_KIND_TTL_MS)
+            .cloned();
+        cell.set(current);
+        hit
+    });
+    if let Some((kind, version, _)) = cached {
+        return CliVersion { kind, version };
+    }
+
+    let result = run_opencode(
+        ctx,
+        tr("检查 OpenCode 版本", "Check OpenCode version", "OpenCode のバージョンを確認"),
+        &["--version"],
+    );
+    let (kind, version) = match result {
+        Ok(output) if output.status == Some(0) => {
+            let text = clean_output(&output.stdout);
+            let parsed = cli_kind_from_version(&text);
+            if parsed == CliKind::Unknown {
+                host::log(
+                    LogLevel::Warn,
+                    &format!("[mcp-status] could not parse `opencode --version` output: {}", truncate(&text, 120)),
+                );
+            }
+            let version = text.trim().split_whitespace().next().map(str::to_string);
+            (parsed, version)
+        }
+        Ok(output) => {
+            host::log(
+                LogLevel::Warn,
+                &format!("[mcp-status] `opencode --version` failed: {}", output_failure(&output)),
+            );
+            (CliKind::Unknown, None)
+        }
+        Err(e) => {
+            host::log(LogLevel::Warn, &format!("[mcp-status] `opencode --version` failed: {e}"));
+            (CliKind::Unknown, None)
+        }
+    };
+    host::log(LogLevel::Debug, &format!("[mcp-status] detected cli={} version={:?}", kind.code(), version));
+    CLI_KIND.with(|cell| cell.set(Some((kind, version.clone(), now))));
+    CliVersion { kind, version }
+}
 
 const OPENCODE_DOCS_URL: &str = "https://opencode.ai/docs/mcp-servers/";
 const CHROME_DOCS_URL: &str = "https://github.com/hangwin/mcp-chrome";
@@ -364,6 +484,9 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
         }
     }
 
+    // Detect the CLI generation first: it decides which readiness probes run.
+    let cli = detect_cli(ctx);
+
     // Allow the command up to 60 s instead of the default call budget.
     let result = run_opencode(ctx, tr("读取 MCP 状态", "Read MCP status", "MCP の状態を読み取る"), &["mcp", "list"]);
 
@@ -378,6 +501,15 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
     let stdout = clean_output(&output.stdout);
     let stderr = clean_output(&output.stderr);
     let servers = parse_servers(&stdout);
+    host::log(
+        LogLevel::Debug,
+        &format!(
+            "[mcp-status] opencode mcp list exit={:?} cli={} parsed={}",
+            output.status,
+            cli.kind.code(),
+            servers.len()
+        ),
+    );
 
     if servers.is_empty() {
         if output.status != Some(0) {
@@ -410,56 +542,201 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
         Some(stdout)
     };
     let raw = raw.filter(|text| !text.trim().is_empty());
-    let readiness = collect_readiness(ctx);
+
+    let (readiness, runtime_mcp) = match cli.kind {
+        // v1 has no `opencode api`/background service: the successful
+        // `mcp list` run is itself the health probe.
+        CliKind::V1 => (readiness_from_cli_list(cli.version_str(), &servers), None),
+        // v2 (or unknown generation): probe the background service API.
+        CliKind::V2 | CliKind::Unknown => {
+            let check = collect_v2_readiness(ctx, cli.kind);
+            (check.readiness, check.runtime_mcp)
+        }
+    };
+    // The runtime document (v2) is authoritative for the connection states.
+    let servers = merge_runtime_status(servers, runtime_mcp.as_ref());
+    let connected = servers.iter().filter(|s| s.state == "connected").count();
+    let failed = servers.iter().filter(|s| s.state == "failed").count();
+    host::log(
+        LogLevel::Info,
+        &format!(
+            "[mcp-status] readiness={} cli={} version={:?} total={} connected={} failed={}",
+            readiness.state,
+            cli.kind.code(),
+            readiness.service_version,
+            servers.len(),
+            connected,
+            failed
+        ),
+    );
     Snapshot::from_servers(servers, raw, readiness)
 }
 
-/// Runs `opencode api GET <path>` and parses its JSON stdout.
-///
-/// All probes reuse the already-approved `process:opencode` executable, so no
-/// new permission or network capability is required.
-fn api_json(ctx: &Invocation, path: &str) -> Option<Value> {
-    let output = run_opencode(ctx, tr("检查 OpenCode 会话状态", "Check OpenCode session status", "OpenCode セッションの状態を確認する"), &["api", "GET", path]).ok()?;
-    if output.status != Some(0) {
-        return None;
-    }
-    let stdout = clean_output(&output.stdout);
-    serde_json::from_str::<Value>(stdout.trim()).ok()
+/// One `opencode api GET <path>` result, keeping the failure reason for
+/// diagnostics instead of discarding it.
+struct ApiProbe {
+    value: Option<Value>,
+    /// Short failure reason (exit status + stderr snippet) when the probe failed.
+    error: Option<String>,
 }
 
-/// Collects the signals that tell whether the current OpenCode session is ready.
-fn collect_readiness(ctx: &Invocation) -> Readiness {
-    let info = api_json(ctx, "/api/info");
-    let config = api_json(ctx, "/api/config");
-    let mcp = api_json(ctx, "/api/mcp");
-    let active = api_json(ctx, "/api/session/active");
+/// Runs `opencode api GET <path>` and keeps the failure reason.
+///
+/// All probes reuse the already-approved `process:opencode` executable, so no
+/// new permission or network capability is required. This command only exists
+/// on OpenCode v2; callers must treat `error: Some(...)` as "no data".
+fn api_probe(ctx: &Invocation, path: &str) -> ApiProbe {
+    let result = run_opencode(
+        ctx,
+        tr("检查 OpenCode 会话状态", "Check OpenCode session status", "OpenCode セッションの状態を確認する"),
+        &["api", "GET", path],
+    );
+    match result {
+        Ok(output) if output.status == Some(0) => {
+            match serde_json::from_str::<Value>(clean_output(&output.stdout).trim()) {
+                Ok(value) => ApiProbe { value: Some(value), error: None },
+                Err(e) => ApiProbe {
+                    value: None,
+                    error: Some(truncate(&format!("invalid JSON: {e}"), 300)),
+                },
+            }
+        }
+        Ok(output) => {
+            let reason = output_failure(&output);
+            host::log(LogLevel::Warn, &format!("[mcp-status] api GET {path} failed: {reason}"));
+            ApiProbe { value: None, error: Some(reason) }
+        }
+        Err(e) => {
+            host::log(LogLevel::Warn, &format!("[mcp-status] api GET {path} failed: {e}"));
+            ApiProbe { value: None, error: Some(e.to_string()) }
+        }
+    }
+}
+
+/// Readiness plus the runtime MCP document, so the server list can be merged
+/// with the authoritative runtime status.
+struct ReadinessCheck {
+    readiness: Readiness,
+    /// `/api/mcp` document (v2 only); `None` on v1 or when the probe failed.
+    runtime_mcp: Option<Value>,
+}
+
+/// Collects the readiness signals from the OpenCode v2 background service API.
+fn collect_v2_readiness(ctx: &Invocation, cli: CliKind) -> ReadinessCheck {
+    let info = api_probe(ctx, "/api/info");
+    let config = api_probe(ctx, "/api/config");
+    let mcp = api_probe(ctx, "/api/mcp");
+    let active = api_probe(ctx, "/api/session/active");
     let project_dir = ctx.project().and_then(|p| p.root().ok());
-    readiness_from_probes(
-        info.as_ref(),
-        config.as_ref(),
-        mcp.as_ref(),
-        active.as_ref(),
+    let readiness = readiness_from_probes(
+        info.value.as_ref(),
+        config.value.as_ref(),
+        mcp.value.as_ref(),
+        active.value.as_ref(),
         project_dir.as_deref(),
-    )
+        info.error.as_deref(),
+        cli,
+    );
+    ReadinessCheck { readiness, runtime_mcp: mcp.value }
+}
+
+/// Builds the NOT-READY state used when `/api/info` cannot be read.
+///
+/// Distinguishes the two main cases the feedback report asked for:
+/// - a CLI without `opencode api` (OpenCode v1): no service commands exist,
+///   so the guidance must not send users to `opencode service start`;
+/// - a v2 service that is simply not up (or still initializing).
+fn not_ready_for_info_failure(info_error: Option<&str>, cli: CliKind) -> Readiness {
+    let unknown_command = info_error
+        .map(|e| {
+            let e = e.to_ascii_lowercase();
+            [
+                "unknown command",
+                "unrecognized",
+                "no such command",
+                "invalid subcommand",
+                "unknown subcommand",
+                "not a command",
+            ]
+            .iter()
+            .any(|w| e.contains(w))
+        })
+        .unwrap_or(false);
+
+    if unknown_command || cli == CliKind::V1 {
+        return Readiness {
+            state: "not-ready",
+            title: tr(
+                "NOT READY · OpenCode CLI 版本过旧",
+                "NOT READY · OpenCode CLI is too old",
+                "NOT READY · OpenCode CLI が古すぎます",
+            )
+            .into(),
+            detail: tr(
+                "当前 CLI 没有 `opencode api`（v2 才有），本面板的服务探针需要 OpenCode v2；v1 只能显示 MCP 连接列表。请在终端运行 `opencode upgrade` 升级到 v2，然后点击刷新。",
+                "The installed CLI has no `opencode api` (v2 only). This panel's service probes need OpenCode v2; on v1 only the MCP connection list is available. Run `opencode upgrade` in a terminal to move to v2, then click Refresh.",
+                "現在の CLI には `opencode api` がありません（v2 のみ）。このパネルのサービス確認には OpenCode v2 が必要です。v1 では MCP 接続リストのみ表示されます。ターミナルで `opencode upgrade` を実行して v2 に更新し、更新をクリックしてください。",
+            )
+            .into(),
+            service_version: None,
+            service_url: None,
+            pending_mcp: Vec::new(),
+            failed_mcp: Vec::new(),
+            suggest_reload: false,
+        };
+    }
+
+    let detail = match cli {
+        CliKind::V2 => tr(
+            "后台服务尚未启动或仍在初始化。请稍候；若长时间未恢复，在终端运行 `opencode service status` 检查，或运行 `opencode service start` 启动后刷新。",
+            "The background service is not running yet or is still initializing. Please wait; if it does not recover, run `opencode service status` to check it or `opencode service start` to start it in a terminal, then refresh.",
+            "バックグラウンド サービスが未起動か、まだ初期化中です。しばらく待ってください。長時間回復しない場合はターミナルで `opencode service status` で確認するか `opencode service start` で起動してから更新してください。",
+        ),
+        CliKind::V1 => tr(
+            "无法读取 OpenCode 服务状态。v1 没有后台服务 API；请在终端运行 `opencode mcp list` 自检，或运行 `opencode upgrade` 升级到 v2 后刷新。",
+            "Cannot read the OpenCode service status. v1 has no background service API; run `opencode mcp list` in a terminal to self-check, or run `opencode upgrade` to move to v2, then refresh.",
+            "OpenCode サービスの状態を読み取れません。v1 にはバックグラウンド サービス API がありません。ターミナルで `opencode mcp list` を実行して確認するか、`opencode upgrade` で v2 に更新してから更新をクリックしてください。",
+        ),
+        CliKind::Unknown => tr(
+            "后台服务尚未启动或仍在初始化。请稍候；若长时间未恢复，在终端运行 `opencode service status`（v2）或 `opencode mcp list` 自检后刷新。",
+            "The background service is not running yet or is still initializing. Please wait; if it does not recover, run `opencode service status` (v2) or `opencode mcp list` in a terminal to self-check, then refresh.",
+            "バックグラウンド サービスが未起動か、まだ初期化中です。しばらく待ってください。長時間回復しない場合はターミナルで `opencode service status`（v2）や `opencode mcp list` を実行して確認してから更新してください。",
+        ),
+    };
+    Readiness {
+        state: "not-ready",
+        title: tr(
+            "NOT READY · OpenCode 服务未就绪",
+            "NOT READY · OpenCode service is not ready",
+            "NOT READY · OpenCode サービスは準備できていません",
+        )
+        .into(),
+        detail: detail.into(),
+        service_version: None,
+        service_url: None,
+        pending_mcp: Vec::new(),
+        failed_mcp: Vec::new(),
+        suggest_reload: cli != CliKind::V1,
+    }
 }
 
 /// Pure readiness classification, kept separate so it can be unit-tested.
+#[allow(clippy::too_many_arguments)]
 fn readiness_from_probes(
     info: Option<&Value>,
     config: Option<&Value>,
     mcp: Option<&Value>,
     active: Option<&Value>,
     project_dir: Option<&str>,
+    info_error: Option<&str>,
+    cli: CliKind,
 ) -> Readiness {
-    let mut ready = Readiness::not_ready(
-        tr("NOT READY · OpenCode 服务未就绪", "NOT READY · OpenCode service is not ready", "NOT READY · OpenCode サービスは準備できていません"),
-        tr("后台服务尚未启动或仍在初始化。请稍候；若长时间未恢复，运行 `opencode service start` 后刷新。", "The background service is not running yet or is still initializing. Please wait; if it does not recover, run `opencode service start` and refresh.", "バックグラウンド サービスが未起動か、まだ初期化中です。しばらく待ってください。長時間回復しない場合は `opencode service start` を実行してから更新してください。"),
-    );
+    let Some(info) = info else {
+        return not_ready_for_info_failure(info_error, cli);
+    };
+    let mut ready = not_ready_for_info_failure(None, cli);
     ready.suggest_reload = true;
 
-    let Some(info) = info else {
-        return ready;
-    };
     let service_version = info
         .get("version")
         .and_then(Value::as_str)
@@ -576,6 +853,132 @@ fn readiness_from_probes(
         detail,
         ..ready
     }
+}
+
+/// Readiness for OpenCode v1, derived from the `opencode mcp list` result.
+///
+/// v1 has no background service API (`opencode api` does not exist), so the
+/// CLI run itself is the health probe: if it succeeded, OpenCode works; the
+/// parsed server states decide between loading and ready. Session activity
+/// cannot be detected on v1.
+fn readiness_from_cli_list(version: Option<&str>, servers: &[ServerEntry]) -> Readiness {
+    let version_text = version.map(str::to_string).unwrap_or_else(|| {
+        tr("（版本未知）", " (unknown version)", "（バージョン不明）").to_string()
+    });
+    let pending: Vec<String> = servers
+        .iter()
+        .filter(|s| s.state == "pending")
+        .map(|s| s.name.clone())
+        .collect();
+    let failed: Vec<String> = servers
+        .iter()
+        .filter(|s| s.state == "failed")
+        .map(|s| s.name.clone())
+        .collect();
+
+    if !pending.is_empty() {
+        return Readiness {
+            state: "loading",
+            title: tr("LOADING · MCP 正在初始化…", "LOADING · MCP is initializing…", "LOADING · MCP を初期化中…").into(),
+            detail: tf!(
+                "{} 仍连接中，请稍候再提问。",
+                "{} still connecting; wait before asking.",
+                "{} はまだ接続中です。質問は少し待ってください。",
+                pending.join(list_sep())
+            ),
+            service_version: Some(version_text),
+            service_url: None,
+            pending_mcp: pending,
+            failed_mcp: Vec::new(),
+            suggest_reload: false,
+        };
+    }
+
+    let mut detail = tr(
+        "v1 没有后台服务 API，无法检测会话忙闲；就绪状态基于 `opencode mcp list` 的结果。",
+        "v1 has no background service API, so session activity cannot be detected; readiness is based on the `opencode mcp list` result.",
+        "v1 にはバックグラウンド サービス API がないため、セッションの使用状況は検出できません。準備状態は `opencode mcp list` の結果に基づきます。",
+    )
+    .to_string();
+    if !failed.is_empty() {
+        detail.push_str(&tf!(
+            " 注意：{} 个 MCP 未连接（{}），不影响提问，详见下方。",
+            " Note: {} MCP(s) are not connected ({}); this does not block asking — see below.",
+            " 注意：{} 個の MCP が未接続です（{}）。質問には影響しません。詳細は下をご覧ください。",
+            failed.len(),
+            failed.join(list_sep())
+        ));
+    }
+    Readiness {
+        state: "ready",
+        title: tr("READY · 可以提问", "READY · Ready to ask", "READY · 質問できます").into(),
+        detail,
+        service_version: Some(version_text),
+        service_url: None,
+        pending_mcp: Vec::new(),
+        failed_mcp: failed,
+        suggest_reload: false,
+    }
+}
+
+/// Merges the runtime status from `/api/mcp` (v2) into the server list parsed
+/// from `opencode mcp list`.
+///
+/// The runtime document is authoritative for servers it knows about: the CLI
+/// list can be stale or disagree with the service (e.g. "needs authentication"
+/// in the CLI while the runtime reports "connected"). Runtime-only servers are
+/// appended; CLI-only servers (e.g. disabled ones) are kept.
+fn merge_runtime_status(servers: Vec<ServerEntry>, mcp: Option<&Value>) -> Vec<ServerEntry> {
+    let Some(doc) = mcp else {
+        return servers;
+    };
+    let Some(data) = doc.get("data").and_then(Value::as_array) else {
+        return servers;
+    };
+
+    let mut servers = servers;
+    for item in data {
+        let Some(name) = item.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let status = item
+            .get("status")
+            .and_then(|s| s.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mapped: &'static str = match status {
+            "connected" => "connected",
+            "failed" | "error" => "failed",
+            "unauthorized" | "needs_auth" | "needs auth" => "auth",
+            "pending" | "connecting" | "starting" => "pending",
+            "disabled" | "not enabled" => "disabled",
+            _ => continue,
+        };
+        let detail = item
+            .get("status")
+            .and_then(|s| s.get("error"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
+        if let Some(entry) = servers.iter_mut().find(|e| e.name == name) {
+            if entry.state != mapped {
+                entry.state = mapped;
+                entry.detail = detail.unwrap_or_else(|| mapped.to_string());
+            } else if mapped == "failed" {
+                if let Some(detail) = detail {
+                    entry.detail = detail;
+                }
+            }
+        } else {
+            servers.push(ServerEntry {
+                name: name.to_string(),
+                state: mapped,
+                detail: detail.unwrap_or_else(|| mapped.to_string()),
+            });
+        }
+    }
+    servers
 }
 
 fn session_busy_for_project(active: Option<&Value>, project_dir: Option<&str>) -> bool {
@@ -1260,7 +1663,18 @@ fn output_failure(output: &ProcessOutput) -> String {
 
 /// Runs `opencode reload` so the background service re-reads MCP configs and
 /// reconnects. Returns a short failure message on error.
+///
+/// OpenCode v1 has no `reload` command; the caller is told to restart the
+/// session instead of getting a CLI error.
 fn reload_opencode(ctx: &Invocation) -> Result<(), String> {
+    if detect_cli(ctx).kind == CliKind::V1 {
+        return Err(tr(
+            "OpenCode v1 没有 `opencode reload`；请重启 OpenCode 会话（或重新运行 `opencode serve`）后重新检测。",
+            "OpenCode v1 has no `opencode reload`; restart your OpenCode session (or run `opencode serve` again), then re-check.",
+            "OpenCode v1 には `opencode reload` がありません。OpenCode セッションを再起動する（または `opencode serve` を再実行する）か、再チェックをクリックしてください。",
+        )
+        .to_string());
+    }
     match run_opencode(ctx, tr("重新加载 OpenCode 配置", "Reload OpenCode configuration", "OpenCode の設定を再読み込み"), &["reload"]) {
         Ok(output) if output.status == Some(0) => Ok(()),
         Ok(output) => Err(output_failure(&output)),
@@ -1269,6 +1683,14 @@ fn reload_opencode(ctx: &Invocation) -> Result<(), String> {
 }
 
 fn restart_service(ctx: &Invocation) -> Result<(), String> {
+    if detect_cli(ctx).kind == CliKind::V1 {
+        return Err(tr(
+            "OpenCode v1 没有 `opencode service restart`；请重启 OpenCode 会话，或运行 `opencode serve` 后重新检测。",
+            "OpenCode v1 has no `opencode service restart`; restart your OpenCode session, or run `opencode serve`, then re-check.",
+            "OpenCode v1 には `opencode service restart` がありません。OpenCode セッションを再起動するか `opencode serve` を実行してから、再チェックをクリックしてください。",
+        )
+        .to_string());
+    }
     match run_opencode(ctx, tr("重启 OpenCode 后台服务", "Restart OpenCode background service", "OpenCode バックグラウンド サービスを再起動"), &["service", "restart"]) {
         Ok(output) if output.status == Some(0) => Ok(()),
         Ok(output) => Err(output_failure(&output)),
@@ -1358,6 +1780,7 @@ fn action_result(
 /// Handles `{"type":"fix","server":...}`: checks the fresh status, diagnoses
 /// the server and tries a safe recovery step when possible.
 fn handle_fix(server: &str, ctx: &Invocation) -> (Snapshot, Remediation) {
+    let cli = detect_cli(ctx);
     let snapshot = collect_snapshot(ctx);
     if !snapshot.ok {
         let mut rem = Remediation::new(server, "generic");
@@ -1431,6 +1854,7 @@ fn handle_fix(server: &str, ctx: &Invocation) -> (Snapshot, Remediation) {
     // Safe automatic recovery attempts.
     match category {
         "oauth" => {
+            // `opencode mcp auth` exists on v1 and v2 alike.
             let args = vec!["mcp".to_string(), "auth".to_string(), server.to_string()];
             let title = tf!("MCP 认证 - {server}", "MCP auth - {server}", "MCP 認証 - {server}");
             match host::open_terminal(&title, PROGRAM, &args) {
@@ -1444,26 +1868,77 @@ fn handle_fix(server: &str, ctx: &Invocation) -> (Snapshot, Remediation) {
                 }
             }
         }
-        "token" | "http-error" | "generic" => match reload_opencode(ctx) {
-            Ok(()) => {
-                rem.status = "waiting";
-                rem.wait_seconds = Some(15);
-                rem.note =
-                    Some(tr("已自动重新加载 OpenCode 配置，正在等待状态更新…（通常几秒内完成）", "Reloaded the OpenCode configuration automatically; waiting for the status update… (usually takes a few seconds)", "OpenCode の設定を自動で再読み込みしました。状態の更新を待っています…（通常数秒で完了）").into());
-            }
-            Err(message) => {
-                rem.note = Some(tf!("自动重新加载失败：{message}。请按下方步骤处理后重试。", "Automatic reload failed: {message}. Follow the steps below, then try again.", "自動再読み込みに失敗しました：{message}。下の手順で対処してから再試行してください。"));
-                if let Some(first) = rem.actions.first_mut() {
-                    if first.id == "reload" {
-                        first.label = tr("重试重新加载", "Retry reload", "再読み込みを再試行").into();
+        "token" | "http-error" | "generic" => {
+            if cli.kind == CliKind::V1 {
+                // v1 has no `opencode reload`; do not pretend it ran.
+                rem.note = Some(tr(
+                    "OpenCode v1 没有 `opencode reload`；修改配置后请重启 OpenCode 会话（或重新运行 `opencode serve`），然后点击「重新检测」。",
+                    "OpenCode v1 has no `opencode reload`; after changing the configuration, restart your OpenCode session (or run `opencode serve` again), then click \"Re-check\".",
+                    "OpenCode v1 には `opencode reload` がありません。設定を変更したら OpenCode セッションを再起動する（または `opencode serve` を再実行する）、「再チェック」をクリックしてください。",
+                ).into());
+            } else {
+                match reload_opencode(ctx) {
+                    Ok(()) => {
+                        rem.status = "waiting";
+                        rem.wait_seconds = Some(15);
+                        rem.note =
+                            Some(tr("已自动重新加载 OpenCode 配置，正在等待状态更新…（通常几秒内完成）", "Reloaded the OpenCode configuration automatically; waiting for the status update… (usually takes a few seconds)", "OpenCode の設定を自動で再読み込みしました。状態の更新を待っています…（通常数秒で完了）").into());
+                    }
+                    Err(message) => {
+                        rem.note = Some(tf!("自动重新加载失败：{message}。请按下方步骤处理后重试。", "Automatic reload failed: {message}. Follow the steps below, then try again.", "自動再読み込みに失敗しました：{message}。下の手順で対処してから再試行してください。"));
+                        if let Some(first) = rem.actions.first_mut() {
+                            if first.id == "reload" {
+                                first.label = tr("重试重新加载", "Retry reload", "再読み込みを再試行").into();
+                            }
+                        }
                     }
                 }
             }
-        },
+        }
         _ => {}
     }
 
+    // v1 has no `service`/`reload` commands: swap v2-only actions and wording
+    // for v1-appropriate guidance instead of dead ends.
+    if cli.kind == CliKind::V1 {
+        adapt_remediation_for_v1(&mut rem);
+    }
+
     (snapshot, rem)
+}
+
+/// Rewrites a remediation plan for OpenCode v1, which has neither
+/// `opencode service` nor `opencode reload`: drop the v2-only actions and
+/// replace service-restart wording with restart-the-session guidance.
+fn adapt_remediation_for_v1(rem: &mut Remediation) {
+    let mentions_service = |text: &str| {
+        text.contains("重启后台服务")
+            || text.contains("Restart background service")
+            || text.contains("バックグラウンド サービスを再起動")
+            || text.contains("重启 OpenCode 后台服务")
+            || text.contains("Restart OpenCode background service")
+            || text.contains("OpenCode バックグラウンド サービスを再起動")
+    };
+    rem.steps.retain(|step| !mentions_service(step));
+    rem.steps.push(tr(
+        "OpenCode v1 没有后台服务命令：修改配置后重启 OpenCode 会话（或重新运行 `opencode serve`）即可生效。",
+        "OpenCode v1 has no background service commands: restart your OpenCode session (or run `opencode serve` again) after changing the configuration.",
+        "OpenCode v1 にはバックグラウンド サービスのコマンドがありません：設定変更後は OpenCode セッションを再起動する（または `opencode serve` を再実行する）と反映されます。",
+    ).into());
+    if let Some(note) = &rem.timeout_note {
+        if mentions_service(note) {
+            rem.timeout_note = Some(tr(
+                "仍未连接。请确认配置已保存并重启 OpenCode 会话（v1 没有后台服务命令），然后点击「重新检测」。",
+                "Still not connected. Make sure the configuration is saved and restart your OpenCode session (v1 has no background service commands), then click \"Re-check\".",
+                "まだ接続されていません。設定が保存され、OpenCode セッションが再起動されていることを確認し（v1 にはバックグラウンド サービスのコマンドがありません）、「再チェック」をクリックしてください。",
+            ).into());
+        }
+    }
+    rem.actions
+        .retain(|a| a.id != "restart-service" && a.id != "reload");
+    if !rem.actions.is_empty() && rem.actions.iter().all(|a| a.style != "primary") {
+        rem.actions[0].style = "primary";
+    }
 }
 
 /// Executes one remediation action. Returns an optional fresh snapshot to
@@ -1825,6 +2300,63 @@ fn strip_ansi(text: &str) -> String {
     out
 }
 
+/// Recognizable status words from `opencode mcp list` lines. A real status
+/// line always carries either a glyph (● ✓ ✗ ○ …) or one of these words.
+fn has_status_keyword(lower: &str) -> bool {
+    [
+        "needs auth",
+        "needs_auth",
+        "needs login",
+        "unauthorized",
+        "authentication required",
+        "oauth",
+        "failed",
+        "error",
+        "not connected",
+        "disconnected",
+        "unhealthy",
+        "disabled",
+        "not enabled",
+        "skipped",
+        "connected",
+        "ready",
+        "running",
+        "online",
+        "pending",
+        "connecting",
+        "starting",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+/// Whether a parsed "name" can plausibly be an MCP server name. Rejects CLI
+/// banner lines, URLs and summary lines so they cannot inflate the counts
+/// (e.g. a `2 servers connected` summary or a wrapped endpoint URL).
+fn looks_like_server_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 100 {
+        return false;
+    }
+    if name.contains("://") {
+        return false;
+    }
+    let mut has_alnum = false;
+    for c in name.chars() {
+        if c.is_alphanumeric() {
+            has_alnum = true;
+        } else if !matches!(
+            c,
+            '_' | '-' | '.' | ':' | '@' | '/' | '~' | '(' | ')' | '[' | ']'
+        ) {
+            return false;
+        }
+    }
+    if !has_alnum || name.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    true
+}
+
 /// Parses the output of `opencode mcp list`.
 ///
 /// Typical lines look like:
@@ -1856,15 +2388,19 @@ fn parse_servers(stdout: &str) -> Vec<ServerEntry> {
 
         if let Some(entry) = parse_server_line(trimmed_end.trim()) {
             entries.push(entry);
-        } else if let Some(last) = entries.last_mut() {
-            // An unindented continuation (for example a wrapped URL): keep it
-            // attached to the entry it belongs to rather than dropping it.
+        } else {
             let continuation = trimmed_end.trim();
-            if !continuation.is_empty() {
-                if !last.detail.is_empty() {
-                    last.detail.push(' ');
+            // Glue unindented continuation fragments (for example a wrapped
+            // URL) onto the entry they belong to, but never banner or summary
+            // lines that carry their own status words (e.g. "2 servers
+            // connected") — those must not leak into a server's detail.
+            if !continuation.is_empty() && !has_status_keyword(&continuation.to_ascii_lowercase()) {
+                if let Some(last) = entries.last_mut() {
+                    if !last.detail.is_empty() {
+                        last.detail.push(' ');
+                    }
+                    last.detail.push_str(continuation);
                 }
-                last.detail.push_str(continuation);
             }
         }
     }
@@ -1897,9 +2433,18 @@ fn parse_server_line(line: &str) -> Option<ServerEntry> {
     if name.is_empty() {
         return None;
     }
+    // Reject banner/summary/URL lines so they cannot inflate the server count.
+    if !looks_like_server_name(name) {
+        return None;
+    }
 
     let detail = detail.trim().to_string();
     let lower = detail.to_ascii_lowercase();
+    // A real status line always has a glyph or a recognizable status word;
+    // anything else is CLI banner/summary noise, not a server entry.
+    if glyph.is_none() && !has_status_keyword(&lower) {
+        return None;
+    }
     let has_word = |needle: &str| lower.contains(needle);
 
     let state = if has_word("needs auth")
@@ -2123,21 +2668,121 @@ mod tests {
     #[test]
     fn readiness_titles_follow_selected_language() {
         set_lang(Lang::En);
-        let ready = readiness_from_probes(None, None, None, None, None);
+        let ready = readiness_from_probes(None, None, None, None, None, None, CliKind::Unknown);
         assert!(ready.title.contains("OpenCode service is not ready"), "{}", ready.title);
         set_lang(Lang::Ja);
-        let ready = readiness_from_probes(None, None, None, None, None);
+        let ready = readiness_from_probes(None, None, None, None, None, None, CliKind::Unknown);
         assert!(ready.title.contains("準備できていません"), "{}", ready.title);
         set_lang(Lang::Zh);
-        let ready = readiness_from_probes(None, None, None, None, None);
+        let ready = readiness_from_probes(None, None, None, None, None, None, CliKind::Unknown);
         assert!(ready.title.contains("服务未就绪"), "{}", ready.title);
     }
 
     #[test]
     fn readiness_is_not_ready_without_service() {
-        let r = readiness_from_probes(None, None, None, None, None);
+        let r = readiness_from_probes(None, None, None, None, None, None, CliKind::Unknown);
         assert_eq!(r.state, "not-ready");
         assert!(r.suggest_reload);
+    }
+
+    #[test]
+    fn cli_kind_from_version_parses_major() {
+        assert_eq!(cli_kind_from_version("1.18.30"), CliKind::V1);
+        assert_eq!(cli_kind_from_version("2.4.3"), CliKind::V2);
+        assert_eq!(cli_kind_from_version("2.4.3-beta.1"), CliKind::V2);
+        assert_eq!(cli_kind_from_version("v2.0.0"), CliKind::V2);
+        assert_eq!(cli_kind_from_version("opencode 3.0.0"), CliKind::Unknown);
+        assert_eq!(cli_kind_from_version(""), CliKind::Unknown);
+    }
+
+    #[test]
+    fn readiness_reports_missing_api_as_too_old_cli() {
+        set_lang(Lang::Zh);
+        let r = readiness_from_probes(
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("error: unknown command \"api\" for \"opencode\""),
+            CliKind::Unknown,
+        );
+        assert_eq!(r.state, "not-ready");
+        assert!(r.title.contains("版本过旧"), "{}", r.title);
+        assert!(r.detail.contains("opencode upgrade"), "{}", r.detail);
+        assert!(!r.suggest_reload);
+        set_lang(Lang::En);
+        let r = readiness_from_probes(None, None, None, None, None, None, CliKind::V1);
+        assert!(r.title.contains("too old"), "{}", r.title);
+        assert!(r.detail.contains("opencode upgrade"), "{}", r.detail);
+        set_lang(Lang::Zh);
+    }
+
+    #[test]
+    fn readiness_service_down_hint_avoids_dead_end_per_cli() {
+        set_lang(Lang::En);
+        let v2 = readiness_from_probes(None, None, None, None, None, None, CliKind::V2);
+        assert!(v2.detail.contains("opencode service start"), "{}", v2.detail);
+        assert!(v2.detail.contains("opencode service status"), "{}", v2.detail);
+        let unknown = readiness_from_probes(None, None, None, None, None, None, CliKind::Unknown);
+        assert!(unknown.detail.contains("opencode mcp list"), "{}", unknown.detail);
+        set_lang(Lang::Zh);
+    }
+
+    #[test]
+    fn parse_servers_rejects_noise_lines() {
+        let output = "OpenCode 2.4.3\nhttps://127.0.0.1:4096/mcp\n2 servers connected\n● github  connected\n✗ chrome-mcp-server  failed: ECONNREFUSED\n";
+        let entries = parse_servers(output);
+        assert_eq!(
+            names(&entries),
+            vec![
+                ("github", "connected", "connected"),
+                ("chrome-mcp-server", "failed", "failed: ECONNREFUSED"),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_runtime_status_overrides_cli_and_appends_missing() {
+        let cli_entries = parse_servers(
+            "✗ github  failed: Error POSTing to endpoint (HTTP 400)\n⚠ old  needs authentication\n○ disabled-srv  disabled\n",
+        );
+        let mcp = serde_json::json!({
+            "data": [
+                {"name": "github", "status": {"status": "connected"}},
+                {"name": "old", "status": {"status": "pending"}},
+                {"name": "runtime-only", "status": {"status": "failed", "error": "boom"}}
+            ]
+        });
+        let merged = merge_runtime_status(cli_entries, Some(&mcp));
+        assert_eq!(
+            names(&merged),
+            vec![
+                ("github", "connected", "connected"),
+                ("old", "pending", "pending"),
+                ("disabled-srv", "disabled", "disabled"),
+                ("runtime-only", "failed", "boom"),
+            ]
+        );
+        let snap = Snapshot::from_servers(merged, None, Readiness::not_ready("x", "y"));
+        assert_eq!(snap.total, 4);
+        assert_eq!(snap.connected, 1);
+        assert_eq!(snap.failed, 1);
+    }
+
+    #[test]
+    fn readiness_from_cli_list_ready_and_loading() {
+        let servers = parse_servers("● github  connected\n✗ broken  failed: x\n");
+        let r = readiness_from_cli_list(Some("1.18.30"), &servers);
+        assert_eq!(r.state, "ready");
+        assert_eq!(r.service_version.as_deref(), Some("1.18.30"));
+        assert_eq!(r.failed_mcp, vec!["broken".to_string()]);
+        assert!(!r.suggest_reload);
+
+        let pending = parse_servers("◐ github  pending\n");
+        let r = readiness_from_cli_list(Some("1.18.30"), &pending);
+        assert_eq!(r.state, "loading");
+        assert_eq!(r.pending_mcp, vec!["github".to_string()]);
     }
 
     #[test]
@@ -2149,7 +2794,7 @@ mod tests {
                 {"name": "chrome", "status": {"status": "failed", "error": "ECONNREFUSED"}}
             ]
         });
-        let r = readiness_from_probes(Some(&info_probe()), Some(&config), Some(&mcp), None, None);
+        let r = readiness_from_probes(Some(&info_probe()), Some(&config), Some(&mcp), None, None, None, CliKind::Unknown);
         assert_eq!(r.state, "loading");
         assert_eq!(r.pending_mcp, vec!["github"]);
         assert_eq!(r.failed_mcp, vec!["chrome"]);
@@ -2171,6 +2816,8 @@ mod tests {
             Some(&mcp),
             Some(&active),
             Some("D:/work/ai/openIdea_pro1/untitled"),
+            None,
+            CliKind::Unknown,
         );
         assert_eq!(r.state, "ready");
         assert!(r.title.contains("READY"));
@@ -2193,6 +2840,8 @@ mod tests {
             Some(&mcp),
             Some(&active),
             Some("D:/work/ai/openIdea_pro1/untitled"),
+            None,
+            CliKind::Unknown,
         );
         assert_eq!(r.state, "busy");
     }
@@ -2525,6 +3174,7 @@ mod tests {
             assert_eq!(
                 runs,
                 vec![
+                    vec!["--version".to_string()],
                     vec!["mcp".to_string(), "list".to_string()],
                     vec!["api".to_string(), "GET".to_string(), "/api/info".to_string()],
                     vec!["api".to_string(), "GET".to_string(), "/api/config".to_string()],
@@ -2744,6 +3394,128 @@ mod tests {
                 .filter(|r| arg_strings(&r.args) == ["reload"])
                 .count();
             assert_eq!(reloads, 0);
+        }
+
+        #[test]
+        fn v1_cli_reports_ready_from_mcp_list_without_api_probes() {
+            let host = mock_host();
+            host.on_process("opencode", |args, _| {
+                match arg_strings(args).as_slice() {
+                    ["--version"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "1.18.30\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["mcp", "list"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "● github  connected\n✗ chrome  failed: ECONNREFUSED\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    other => Err(Error::Invalid(format!("unexpected args: {other:?}"))),
+                }
+            });
+
+            let mut plugin = McpStatusPlugin;
+            plugin
+                .handle(
+                    VIEW_ID,
+                    ViewEvent::Message(r#"{"type":"refresh"}"#.into()),
+                    &host.invocation(),
+                )
+                .unwrap();
+
+            let msgs = messages(&host);
+            assert_eq!(msgs.len(), 1);
+            assert_eq!(msgs[0]["type"], "snapshot");
+            assert_eq!(msgs[0]["readiness"]["state"], "ready");
+            assert_eq!(msgs[0]["readiness"]["serviceVersion"], "1.18.30");
+            assert!(msgs[0]["readiness"]["title"].as_str().unwrap().contains("READY"));
+            assert_eq!(msgs[0]["total"], 2);
+            assert_eq!(msgs[0]["connected"], 1);
+            assert_eq!(msgs[0]["failed"], 1);
+            // v1 must not call the v2-only `opencode api` probes.
+            let runs: Vec<Vec<String>> = host.process_runs().into_iter().map(|r| r.args).collect();
+            assert!(
+                runs.iter().all(|args| arg_strings(args) != ["api", "GET", "/api/info"]),
+                "v1 must not probe the v2 service API: {runs:?}"
+            );
+        }
+
+        #[test]
+        fn v1_fix_for_failed_server_skips_auto_reload_and_drops_v2_actions() {
+            let host = mock_host();
+            let reloaded = Arc::new(AtomicBool::new(false));
+            let reloaded_for_proc = reloaded.clone();
+            host.on_process("opencode", move |args, _| {
+                match arg_strings(args).as_slice() {
+                    ["--version"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "1.18.30\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["mcp", "list"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "✗ github  failed: Error POSTing to endpoint: bad request (HTTP 400)\n"
+                            .to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["debug", "config"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: r#"[{"type":"document","path":"C:\\cfg\\opencode.json","info":{"mcp":{"servers":{"github":{"type":"remote","url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"***"},"oauth":false}}}}}]"#.to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["reload"] => {
+                        reloaded_for_proc.store(true, Ordering::SeqCst);
+                        Ok(ProcessOutput {
+                            status: Some(0),
+                            stdout: "Configuration reloaded\n".to_string(),
+                            stderr: String::new(),
+                        })
+                    }
+                    other => Err(Error::Invalid(format!("unexpected args: {other:?}"))),
+                }
+            });
+
+            let mut plugin = McpStatusPlugin;
+            plugin
+                .handle(
+                    VIEW_ID,
+                    ViewEvent::Message(r#"{"type":"fix","server":"github"}"#.into()),
+                    &host.invocation(),
+                )
+                .unwrap();
+
+            assert!(!reloaded.load(Ordering::SeqCst), "v1 must not auto-reload");
+            let msgs = messages(&host);
+            let rem = msgs
+                .iter()
+                .find(|m| m["type"] == "remediation")
+                .expect("remediation message");
+            let ids: Vec<&str> = rem["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a["id"].as_str().unwrap())
+                .collect();
+            assert!(!ids.contains(&"restart-service"), "v1 has no service restart");
+            assert!(!ids.contains(&"reload"), "v1 has no reload");
+            assert!(
+                rem["steps"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s.as_str().unwrap().contains("v1")),
+                "v1 guidance must explain the restart-session path"
+            );
+            // The v2-only service-restart wording must be gone from the steps.
+            assert!(
+                !rem["steps"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s.as_str().unwrap().contains("重启后台服务")),
+                "v1 steps must not suggest restarting the background service"
+            );
         }
     }
 }

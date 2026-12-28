@@ -4,11 +4,13 @@
 
 **OpenCode 専用プラグインです。** このプラグインは [OpenCode](https://opencode.ai/docs/) 専用に作られており、`opencode` CLI とローカルサービスに問い合わせて MCP の接続状態とセッションの準備状態を表示します。他のツールやエージェントの MCP サーバーを読み取ったり管理したりすることはなく、OpenCode がインストールされていない環境では何も行いません。
 
+**OpenCode v1 と v2 の両方に対応。** プラグインは `opencode --version`（10 分間キャッシュ）を実行してプローブを調整します：v2 ではバックグラウンドサービス API（`opencode api GET /api/...`）を読み取り、修復には `opencode reload` / `opencode service restart` を使います。v1 にはバックグラウンドサービス API もこれらのコマンドもないため、準備状態は `opencode mcp list` の結果から導き、修復案内は「OpenCode セッションを再起動（または `opencode serve` を再実行）」に置き換わり、存在しないコマンドへ誘導しません。CLI が古くて確認できない場合は、バナーにアップグレード方法（`opencode upgrade`）を表示します。
+
 OpenIDEA の右サイドバーに **OpenCode セッションの準備状態（READY / 読み込み中 / ビジー / 未準備）** と **各 MCP サーバーの接続状態** を表示し、失敗時の診断とワンクリック修復案内を提供します。
 
 - 上部バナーで現在のセッションに質問できるかどうかを表示：`READY · 質問できます` / `LOADING · 設定を読み込み中…` / `BUSY · 現在のセッションが応答中` / `NOT READY · OpenCode サービスが未準備`
 - その下に各 MCP サーバーの接続状態、エラー詳細、修復手順、自動更新を表示
-- 既定では **10 分ごと**に自動チェックします。「更新」または「再チェック」を押すと即時に確認できます
+- 既定では **10 分ごと**に自動チェックします。「更新」または「再チェック」を押すと即時に確認できます。未準備の間（および修復アクションの後）は数秒ごとに再確認し、ウィンドウにフォーカスが戻ったとき前回の確認が古ければ即座に再プローブします
 - パネル UI は**中国語・英語・日本語**に対応：パネル上部のセレクターで表示言語を切り替えられ、選択は記憶されて次回起動時にも引き継がれます（いつでも変更可能）
 
 ## 前提条件
@@ -70,7 +72,7 @@ OpenIDEA を再起動したら、右サイドバーの **「MCP 状態」** パ�
 
 | 権限 | 用途 | 実行する固定コマンド |
 | --- | --- | --- |
-| `process:opencode` | OpenCode の MCP 接続状態とセッション準備状態を読み取る | `opencode mcp list`、`opencode debug config`、`opencode api GET /api/info`、`/api/config`、`/api/mcp`、`/api/session/active`。修復操作を実行した場合のみ `opencode reload` または `opencode service restart` を実行し、再認証時は統合ターミナルで `opencode mcp auth <server>` を開き、利用者が手動で認証を完了します |
+| `process:opencode` | OpenCode の MCP 接続状態とセッション準備状態を読み取る | `opencode --version`（v1/v2 の判定）、`opencode mcp list`、`opencode debug config`、`opencode api GET /api/info`、`/api/config`、`/api/mcp`、`/api/session/active`（v2 のみ）。修復操作を実行した場合のみ `opencode reload` または `opencode service restart` を実行し（v2 のみ、v1 ではセッション再起動を案内）、再認証時は統合ターミナルで `opencode mcp auth <server>` を開き、利用者が手動で認証を完了します |
 | `project.read` | 現在のプロジェクトのルートパスを取得し、上記コマンドの作業ディレクトリをそのプロジェクトに設定してプロジェクト単位でセッションを照合する | プロジェクト内のファイル内容は読み取りません |
 | `storage` | パネルで選択した表示言語（中文 / English / 日本語）を記憶する | なし |
 

@@ -532,7 +532,7 @@
       rawSummary: "查看原始输出（opencode mcp list）", closeNotice: "关闭提示",
       footIdle: "尚未刷新", footRefreshing: "正在刷新…",
       footUpdated: "更新于 {1}", footFailed: "刷新失败 · {1}",
-      footAuto: " · 每 10 分钟自动检查", footPaused: " · 自动刷新已暂停",
+      footAuto: " · 每 10 分钟自动检查（未就绪时加快）", footPaused: " · 自动刷新已暂停",
       footBusyFix: "正在处理修复操作，请稍候…",
       state_connected: "已连接", state_failed: "连接失败", state_auth: "需要认证",
       state_disabled: "已禁用", state_pending: "连接中", state_unknown: "状态未知",
@@ -575,7 +575,7 @@
       rawSummary: "View raw output (opencode mcp list)", closeNotice: "Close notice",
       footIdle: "Not refreshed yet", footRefreshing: "Refreshing…",
       footUpdated: "Updated at {1}", footFailed: "Refresh failed · {1}",
-      footAuto: " · Auto check every 10 minutes", footPaused: " · Auto refresh paused",
+      footAuto: " · Auto check every 10 min (faster until READY)", footPaused: " · Auto refresh paused",
       footBusyFix: "Processing repair action, please wait…",
       state_connected: "Connected", state_failed: "Connection failed", state_auth: "Auth required",
       state_disabled: "Disabled", state_pending: "Connecting", state_unknown: "Unknown",
@@ -618,7 +618,7 @@
       rawSummary: "生の出力を表示（opencode mcp list）", closeNotice: "通知を閉じる",
       footIdle: "まだ更新されていません", footRefreshing: "更新中…",
       footUpdated: "更新時刻 {1}", footFailed: "更新に失敗 · {1}",
-      footAuto: " · 10 分ごとに自動チェック", footPaused: " · 自動更新は一時停止中",
+      footAuto: " · 10 分ごとに自動チェック（準備できるまで高速）", footPaused: " · 自動更新は一時停止中",
       footBusyFix: "修復操作を処理中です。しばらくお待ちください…",
       state_connected: "接続済み", state_failed: "接続失敗", state_auth: "認証が必要",
       state_disabled: "無効", state_pending: "接続中", state_unknown: "状態不明",
@@ -710,6 +710,7 @@
     lastSnapshot: 0,
     lastOk: false,
     pointerAt: Date.now(),
+    fastUntil: 0,
     timer: null,
     snapshot: null,
     prevStates: Object.create(null),
@@ -774,6 +775,14 @@
   }
 
   function pollInterval() {
+    var now = Date.now();
+    // After a fix/reload action, re-check quickly so the panel flips to the
+    // new state within seconds instead of waiting for the next slow poll.
+    if (state.fastUntil && now < state.fastUntil) return 3000;
+    // While the service is not READY (or the panel never succeeded), probe
+    // faster so one successful probe flips the banner to READY promptly.
+    var r = state.snapshot && state.snapshot.readiness;
+    if (r && r.state && r.state !== "ready") return 10000;
     return POLL_MS;
   }
 
@@ -1341,6 +1350,11 @@
     var name = String(msg.server || "");
     if (!name) return;
     delete state.busyServers[name];
+    // While the remediation asks us to wait, re-check every few seconds.
+    var wait = Number(msg.waitSeconds || 0);
+    if (wait > 0) {
+      state.fastUntil = Date.now() + Math.min(wait + 10, 240) * 1000;
+    }
 
     if (msg.status === "connected") {
       delete state.remediations[name];
@@ -1377,6 +1391,7 @@
 
     var wait = Number(msg.waitSeconds || 0);
     if (wait > 0) {
+      state.fastUntil = Date.now() + Math.min(wait + 10, 240) * 1000;
       var message = typeof msg.message === "string" && msg.message
         ? msg.message
         : t("waitNote");
@@ -1572,7 +1587,16 @@
   };
 
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) tick();
+    if (!document.hidden) {
+      // Re-probe right away when the panel regains focus and the last check
+      // is stale, so a service that recovered in the background shows READY
+      // on focus instead of at the next slow poll.
+      if (state.lastSnapshot && Date.now() - state.lastSnapshot > 15000) {
+        requestRefresh(false);
+      } else {
+        tick();
+      }
+    }
   });
 
   if (window.openidea && typeof window.openidea.onMessage === "function") {

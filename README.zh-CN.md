@@ -4,11 +4,13 @@
 
 **OpenCode 专用插件。** 本插件专为 [OpenCode](https://opencode.ai/docs/) 设计：通过 `opencode` CLI 及其本地服务读取 MCP 连接状态和会话就绪状态。它不会读取、管理或监控其他工具或智能体的 MCP 服务器；未安装 OpenCode 时插件不会执行任何操作。
 
+**同时兼容 OpenCode v1 与 v2。** 插件会运行 `opencode --version`（结果缓存 10 分钟）并据此调整探测方式：v2 读取后台服务 API（`opencode api GET /api/...`），修复时使用 `opencode reload` / `opencode service restart`；v1 没有后台服务 API 和这些命令，就绪状态由 `opencode mcp list` 结果推导，修复提示改为「重启 OpenCode 会话（或 `opencode serve`）」，不会再给出不存在的命令。CLI 过旧无法探测时，横幅会说明升级路径（`opencode upgrade`）。
+
 在 OpenIDEA 右侧栏显示 **OpenCode 会话就绪状态（READY / 加载中 / 繁忙 / 未就绪）** 与 **MCP 服务器连接状态**，并提供失败诊断与一键修复引导。
 
 - 顶部横幅实时判断当前会话是否可以提问：`READY · 可以提问` / `LOADING · 正在加载配置…` / `BUSY · 当前会话正在回复中` / `NOT READY · OpenCode 服务未就绪`
 - 下方列出每个 MCP 服务器的连接状态、错误详情、修复步骤与自动刷新
-- 默认每 **10 分钟**自动检查一次；也可随时点「刷新」或「重检」立即检查
+- 默认每 **10 分钟**自动检查一次；也可随时点「刷新」或「重检」立即检查。未就绪时（以及修复操作之后）会自动加快到每几秒复查，窗口重新获得焦点且上次检查已过期时会立即重新探测
 - 面板界面支持**中文、英语、日语**：在面板顶部切换显示语言，选择会自动记住并在下次打开时沿用，之后可随时再次切换
 
 ## 前置条件
@@ -70,7 +72,7 @@ irm https://raw.githubusercontent.com/congmingdexiong/openidea-mcp-status/main/i
 
 | 能力 | 用途 | 执行的固定命令 |
 | --- | --- | --- |
-| `process:opencode` | 读取 OpenCode MCP 连接状态与会话就绪状态 | `opencode mcp list`、`opencode debug config`、`opencode api GET /api/info`、`/api/config`、`/api/mcp`、`/api/session/active`；仅在用户点击修复操作时运行 `opencode reload` 或 `opencode service restart`，重新认证时在集成终端打开 `opencode mcp auth <server>` 由用户手动完成授权 |
+| `process:opencode` | 读取 OpenCode MCP 连接状态与会话就绪状态 | `opencode --version`（探测 v1/v2）、`opencode mcp list`、`opencode debug config`、`opencode api GET /api/info`、`/api/config`、`/api/mcp`、`/api/session/active`（仅 v2）；仅在用户点击修复操作时运行 `opencode reload` 或 `opencode service restart`（仅 v2；v1 的引导是重启会话），重新认证时在集成终端打开 `opencode mcp auth <server>` 由用户手动完成授权 |
 | `project.read` | 读取当前项目根目录路径，用于把上述命令的工作目录设为该项目并按项目匹配 OpenCode 会话 | 不读取项目内的文件内容 |
 | `storage` | 记住你在面板里选择的显示语言（中文 / English / 日本語） | 无 |
 
