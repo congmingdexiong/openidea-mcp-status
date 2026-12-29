@@ -1,0 +1,15 @@
+[90m┌[39m  MCP Servers
+[90m│[39m
+[34m●[39m  ✓ kibana-browser [90mconnected
+[90m│[39m      [90mnode C:\Users\85429\AppData\Local\Temp\oc-v118-test\mini-mcp.js
+[90m│[39m
+[34m●[39m  ✗ atlassian [90mfailed
+[90m│[39m      MCP error -32000: Connection closed
+[90m│[39m      [90mcmd /c echo not-an-mcp-server
+[90m│[39m
+[34m●[39m  ✗ n8n-stg-rap [90mfailed
+[90m│[39m      SSE error: Unable to connect. Is the computer able to access the url?
+[90m│[39m      [90mhttp://127.0.0.1:9/mcp
+[90m│[39m
+[90m└[39m  3 server(s)
+

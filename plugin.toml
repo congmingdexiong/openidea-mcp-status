@@ -1,10 +1,10 @@
 id = "congmingdexiong.mcp-status"
 name = "MCP Status"
-version = "0.3.0"
+version = "0.3.1"
 description = "OpenCode (v1 and v2): shows OpenCode session readiness (READY / loading / busy) and MCP server connection status in the right sidebar, with auto-refresh and error details."
 authors = ["congmingdexiong"]
 license = "MIT"
-change-notes = "0.3.0: Compatible with OpenCode v1 and v2 — probes adapt to the installed CLI (`opencode --version`); v1 gets restart-the-session guidance instead of v2-only commands; readiness re-probes faster while not READY and on window focus; the MCP list trusts the runtime /api/mcp status and ignores CLI banner lines; probe failures are logged to the IDE log. 0.2.0: Panel UI and marketplace description in Chinese, English and Japanese; the language selector remembers your choice. 0.1.2: Clearer permission explanations; README in three languages. 0.1.1: Fixed search keywords."
+change-notes = "0.3.1: Fixed wrong 'N/N connected' counts and bogus server rows on OpenCode v1 (1.18+): the new clack-style `opencode mcp list` output - a doubled status glyph before each server name and box-drawing prefixes on every line - parsed incorrectly, dropping real servers and counting the launch-command/URL lines as servers; parsing now handles that format, names with `&`, `+` or `@scope/` are accepted again, and `connected (OAuth)` is no longer misread as needing sign-in. 0.3.0: Compatible with OpenCode v1 and v2 — probes adapt to the installed CLI (`opencode --version`); v1 gets restart-the-session guidance instead of v2-only commands; readiness re-probes faster while not READY and on window focus; the MCP list trusts the runtime /api/mcp status and ignores CLI banner lines; probe failures are logged to the IDE log. 0.2.0: Panel UI and marketplace description in Chinese, English and Japanese; the language selector remembers your choice. 0.1.2: Clearer permission explanations; README in three languages. 0.1.1: Fixed search keywords."
 categories = ["tools", "ai"]
 icon = "icon.svg"
 icon-dark = "icon_dark.svg"

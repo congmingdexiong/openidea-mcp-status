@@ -2346,7 +2346,7 @@ fn looks_like_server_name(name: &str) -> bool {
             has_alnum = true;
         } else if !matches!(
             c,
-            '_' | '-' | '.' | ':' | '@' | '/' | '~' | '(' | ')' | '[' | ']'
+            '_' | '-' | '.' | ':' | '@' | '/' | '~' | '(' | ')' | '[' | ']' | '&' | '+'
         ) {
             return false;
         }
@@ -2355,6 +2355,50 @@ fn looks_like_server_name(name: &str) -> bool {
         return false;
     }
     true
+}
+
+/// Whether `c` is a decorative glyph when leading a line: not alphanumeric,
+/// not whitespace, and not a character that can legitimately start a server
+/// name (`@scope/server`, `C:\path`, `-flag`, `1.2.3`, …).
+fn is_glyph_char(c: char) -> bool {
+    !c.is_alphanumeric()
+        && !c.is_whitespace()
+        && !matches!(c, '_' | '-' | '/' | '.' | '~' | '(' | '[' | '@')
+}
+
+/// Clack frame decoration (`╭` intro, `│` body, `╰` outro and other box
+/// drawing): pure output chrome, never a server's state icon.
+fn is_frame_glyph(c: char) -> bool {
+    matches!(
+        c,
+        '╭' | '╮' | '╰' | '╯' | '│' | '┃' | '┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼'
+            | '─' | '═' | '║' | '|'
+    )
+}
+
+/// Removes the leading run of clack frame glyphs opencode ≥1.18 prints before
+/// every `mcp list` line, so the template's 4-space hint indent can be
+/// measured behind the bar (`│      node …` → 6 spaces → continuation).
+/// Status icons (`●`, `✓`, `✗`) are kept: [`parse_server_line`] reads the
+/// state from the LAST one.
+fn strip_frame_glyphs(line: &str) -> &str {
+    let mut rest = line;
+    while let Some(first) = rest.chars().next() {
+        if !is_frame_glyph(first) {
+            break;
+        }
+        rest = &rest[first.len_utf8()..];
+    }
+    rest
+}
+
+/// Whether a leftover fragment is the CLI's `N server(s)` outro (or a
+/// `N servers …` summary): a leading number followed by the word "server".
+fn is_summary_line(line: &str) -> bool {
+    let first = line.split_whitespace().next().unwrap_or("");
+    !first.is_empty()
+        && first.chars().all(|c| c.is_ascii_digit())
+        && line.to_ascii_lowercase().contains("server")
 }
 
 /// Parses the output of `opencode mcp list`.
@@ -2369,14 +2413,19 @@ fn parse_servers(stdout: &str) -> Vec<ServerEntry> {
 
     for raw_line in stdout.lines() {
         let trimmed_end = raw_line.trim_end();
-        if trimmed_end.trim().is_empty() {
+        // opencode ≥1.18 (clack UI) frames every line (`╭`/`│`/`╰`) and
+        // indents launch-command/hint lines with the template's 4 spaces
+        // behind the bar; older CLIs indent continuations with 1 space.
+        // Measure indentation after the frame, then treat any indent as a
+        // continuation of the previous entry's detail.
+        let content = strip_frame_glyphs(trimmed_end);
+        if content.trim().is_empty() {
             continue;
         }
-        let indented = trimmed_end.starts_with([' ', '\t']);
-        if indented {
+        if content.starts_with([' ', '\t']) {
             if let Some(last) = entries.last_mut() {
-                let continuation = trimmed_end.trim();
-                if !continuation.is_empty() {
+                let continuation = content.trim();
+                if !continuation.is_empty() && !is_summary_line(continuation) {
                     if !last.detail.is_empty() {
                         last.detail.push(' ');
                     }
@@ -2386,15 +2435,18 @@ fn parse_servers(stdout: &str) -> Vec<ServerEntry> {
             continue;
         }
 
-        if let Some(entry) = parse_server_line(trimmed_end.trim()) {
+        if let Some(entry) = parse_server_line(content.trim()) {
             entries.push(entry);
         } else {
-            let continuation = trimmed_end.trim();
+            let continuation = content.trim();
             // Glue unindented continuation fragments (for example a wrapped
             // URL) onto the entry they belong to, but never banner or summary
             // lines that carry their own status words (e.g. "2 servers
             // connected") — those must not leak into a server's detail.
-            if !continuation.is_empty() && !has_status_keyword(&continuation.to_ascii_lowercase()) {
+            if !continuation.is_empty()
+                && !has_status_keyword(&continuation.to_ascii_lowercase())
+                && !is_summary_line(continuation)
+            {
                 if let Some(last) = entries.last_mut() {
                     if !last.detail.is_empty() {
                         last.detail.push(' ');
@@ -2414,15 +2466,30 @@ fn parse_server_line(line: &str) -> Option<ServerEntry> {
     }
 
     // Optional leading status glyph (●, ✓, ✗, ○, ? …).
+    // Consume the leading glyph run: opencode ≥1.18 (clack UI) stacks the
+    // status icon (`✓`, `✗`) on top of clack's log icon (`●`), while older
+    // CLIs print a single state glyph. The LAST non-frame glyph is the state
+    // icon; frame bars (`│`) are decoration and never encode state.
     let mut rest = line;
     let mut glyph = None;
-    let mut chars = rest.char_indices();
-    if let Some((_, first)) = chars.next() {
-        if !first.is_alphanumeric() && !matches!(first, '_' | '-' | '/' | '.' | '~' | '(' | '[') {
+    loop {
+        let after_ws = rest.trim_start();
+        let Some(first) = after_ws.chars().next() else {
+            return None;
+        };
+        if !is_glyph_char(first) {
+            rest = after_ws;
+            break;
+        }
+        if !is_frame_glyph(first) {
             glyph = Some(first);
-            rest = rest[first.len_utf8()..].trim_start();
+        }
+        rest = &after_ws[first.len_utf8()..];
+        if rest.trim_start().is_empty() {
+            return None;
         }
     }
+    let rest = rest.trim_start();
     if rest.is_empty() {
         return None;
     }
@@ -2447,12 +2514,17 @@ fn parse_server_line(line: &str) -> Option<ServerEntry> {
     }
     let has_word = |needle: &str| lower.contains(needle);
 
-    let state = if has_word("needs auth")
-        || has_word("needs_auth")
-        || has_word("needs login")
-        || has_word("unauthorized")
-        || has_word("authentication required")
-        || has_word("oauth")
+    // `connected (OAuth)`: opencode ≥1.18 annotates a working server that has
+    // stored OAuth tokens with " (OAuth)" on the status line. The annotation
+    // must not classify a connected server as needing authentication.
+    let oauth_annotation = has_word("oauth") && has_word("connected");
+    let state = if !oauth_annotation
+        && (has_word("needs auth")
+            || has_word("needs_auth")
+            || has_word("needs login")
+            || has_word("unauthorized")
+            || has_word("authentication required")
+            || has_word("oauth"))
     {
         "auth"
     } else if has_word("failed")
@@ -2738,6 +2810,52 @@ mod tests {
             vec![
                 ("github", "connected", "connected"),
                 ("chrome-mcp-server", "failed", "failed: ECONNREFUSED"),
+            ]
+        );
+    }
+
+    /// Server names come from arbitrary config keys: the reporter's list has
+    /// `n&n-stg-rap` / `n&n-prd-rap`, which must not be rejected by the name
+    /// heuristic.
+    #[test]
+    fn parse_servers_accepts_symbolic_server_names() {
+        let entries = parse_servers("● ✓ n&n-stg-rap connected\n● gh_grep connected\n");
+        assert_eq!(
+            entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            vec!["n&n-stg-rap", "gh_grep"]
+        );
+    }
+
+    /// Regression: opencode ≥1.18 (clack UI) frames every `mcp list` line
+    /// (`╭` intro, `│` body, `╰` outro) and prints TWO icons on the status
+    /// line (`●` clack icon + `✓`/`✗` status icon). Raw captured stdout of
+    /// `opencode mcp list` on 1.18.30, ANSI escapes included: one connected
+    /// local server, two failing servers. Before the fix every real server
+    /// was dropped (its name parsed as `✓`) while bar-prefixed launch
+    /// command/error lines turned into fake entries.
+    #[test]
+    fn parse_servers_handles_opencode_v1_18_clack_output() {
+        let entries = parse_servers(&clean_output(include_str!(
+            "testdata/opencode-v1.18.30-mcp-list.txt"
+        )));
+        assert_eq!(
+            names(&entries),
+            vec![
+                (
+                    "kibana-browser",
+                    "connected",
+                    "connected node C:\\Users\\85429\\AppData\\Local\\Temp\\oc-v118-test\\mini-mcp.js"
+                ),
+                (
+                    "atlassian",
+                    "failed",
+                    "failed MCP error -32000: Connection closed cmd /c echo not-an-mcp-server"
+                ),
+                (
+                    "n8n-stg-rap",
+                    "failed",
+                    "failed SSE error: Unable to connect. Is the computer able to access the url? http://127.0.0.1:9/mcp"
+                ),
             ]
         );
     }
