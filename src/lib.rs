@@ -1437,7 +1437,11 @@ fn build_remediation(
             r.title = tr("需要完成 OAuth 授权", "OAuth authorization required", "OAuth 認証が必要です").into();
             r.summary = tf!("{server} 需要登录授权后才能连接。点击「重新认证」会在集成终端中运行认证命令。", "{server} needs sign-in authorization before it can connect. Clicking \"Re-authenticate\" runs the auth command in the integrated terminal.", "{server} はログイン認証後に接続できます。「再認証」をクリックすると、統合ターミナルで認証コマンドを実行します。");
             r.steps = vec![
-                tf!("终端会运行 `opencode mcp auth {server}`，请查看其中的认证提示。", "The terminal runs `opencode mcp auth {server}`; follow the authorization prompt there.", "ターミナルで `opencode mcp auth {server}` を実行します。表示される認証の案内に従ってください。"),
+                if shell_display_safe(server) {
+                    tf!("终端会运行 `opencode mcp auth {server}`，请查看其中的认证提示。", "The terminal runs `opencode mcp auth {server}`; follow the authorization prompt there.", "ターミナルで `opencode mcp auth {server}` を実行します。表示される認証の案内に従ってください。")
+                } else {
+                    tr("服务器名包含 shell 特殊字符，这里不提供可复制的命令文本；点击「重新认证」，插件会把服务器名作为单个参数在集成终端中运行认证命令。", "The server name contains shell-special characters, so no copyable command is shown. Click \"Re-authenticate\": the plugin runs the auth command in the integrated terminal, passing the server name as a single argument.", "サーバー名にシェルの特殊文字が含まれるため、コピー可能なコマンドは表示しません。「再認証」をクリックすると、プラグインがサーバー名を 1 つの引数として統合ターミナルで認証コマンドを実行します。").into()
+                },
                 tr("如果终端给出了链接或验证码，请按提示在浏览器中打开链接并完成登录授权。", "If the terminal shows a link or code, open the link in your browser and finish sign-in as prompted.", "ターミナルにリンクやコードが表示された場合は、案内に従ってブラウザーでリンクを開き、ログイン認証を完了してください。").into(),
                 tr("授权完成后回到此面板，插件会自动刷新并显示「已连接」；也可以点击「重新检测」立即检查。", "After authorization, return to this panel; the plugin refreshes automatically and shows \"Connected\", or click \"Re-check\" to check now.", "認証が完了したらこのパネルに戻ってください。プラグインが自動更新して「接続済み」と表示します。「再チェック」をクリックしてすぐ確認することもできます。").into(),
                 tr("如果浏览器没有打开，请手动复制终端里的授权链接到浏览器；认证失败时可以点击「重新认证」重试。", "If the browser did not open, copy the authorization link from the terminal into your browser; if authorization fails, click \"Re-authenticate\" to retry.", "ブラウザーが開かなかった場合は、ターミナルの認証リンクを手動でブラウザーにコピーしてください。認証に失敗した場合は「再認証」をクリックして再試行できます。").into(),
@@ -1448,7 +1452,7 @@ fn build_remediation(
                 action("open-docs", tr("查看 MCP 文档", "Open MCP docs", "MCP ドキュメントを見る"), "secondary"),
                 action("search", tr("搜索解决方法", "Search for solutions", "解決方法を検索"), "secondary"),
             ];
-            r.command = Some(format!("opencode mcp auth {server}"));
+            r.command = auth_command_text(server);
             r.timeout_note = Some(
                 tr("等待授权超时。如果终端中的授权已经完成，请点击「重新检测」；否则点击「重新认证」重试。", "Authorization timed out. If authorization in the terminal already finished, click \"Re-check\"; otherwise click \"Re-authenticate\" to retry.", "認証がタイムアウトしました。ターミナルでの認証が完了している場合は「再チェック」を、そうでない場合は「再認証」をクリックして再試行してください。")
                     .into(),
@@ -1861,10 +1865,18 @@ fn handle_fix(server: &str, ctx: &Invocation) -> (Snapshot, Remediation) {
                 Ok(()) => {
                     rem.status = "waiting";
                     rem.wait_seconds = Some(180);
-                    rem.note = Some(tf!("已在集成终端启动 `opencode mcp auth {server}`。请在终端中完成浏览器授权；授权成功后此面板会自动变为「已连接」。", "Started `opencode mcp auth {server}` in the integrated terminal. Complete browser authorization in the terminal; once it succeeds this panel becomes \"Connected\" automatically.", "統合ターミナルで `opencode mcp auth {server}` を起動しました。ターミナルでブラウザー認証を完了してください。成功するとこのパネルは自動で「接続済み」になります。"));
+                    rem.note = Some(if shell_display_safe(server) {
+                        tf!("已在集成终端启动 `opencode mcp auth {server}`。请在终端中完成浏览器授权；授权成功后此面板会自动变为「已连接」。", "Started `opencode mcp auth {server}` in the integrated terminal. Complete browser authorization in the terminal; once it succeeds this panel becomes \"Connected\" automatically.", "統合ターミナルで `opencode mcp auth {server}` を起動しました。ターミナルでブラウザー認証を完了してください。成功するとこのパネルは自動で「接続済み」になります。")
+                    } else {
+                        tr("已在集成终端启动认证命令（服务器名作为单个参数传递）。请在终端中完成浏览器授权；授权成功后此面板会自动变为「已连接」。", "Started the auth command in the integrated terminal (the server name is passed as a single argument). Complete browser authorization in the terminal; once it succeeds this panel becomes \"Connected\" automatically.", "統合ターミナルで認証コマンドを起動しました（サーバー名は 1 つの引数として渡されます）。ターミナルでブラウザー認証を完了してください。成功するとこのパネルは自動で「接続済み」になります。").into()
+                    });
                 }
                 Err(e) => {
-                    rem.note = Some(tf!("无法自动打开集成终端（{e}）。请在 OpenCode 终端手动运行 `opencode mcp auth {server}`，完成后点击「重新检测」。", "Could not open the integrated terminal automatically ({e}). Run `opencode mcp auth {server}` manually in the OpenCode terminal, then click \"Re-check\".", "統合ターミナルを自動で開けませんでした（{e}）。OpenCode ターミナルで `opencode mcp auth {server}` を手動実行し、完了後に「再チェック」をクリックしてください。"));
+                    rem.note = Some(if shell_display_safe(server) {
+                        tf!("无法自动打开集成终端（{e}）。请在 OpenCode 终端手动运行 `opencode mcp auth {server}`，完成后点击「重新检测」。", "Could not open the integrated terminal automatically ({e}). Run `opencode mcp auth {server}` manually in the OpenCode terminal, then click \"Re-check\".", "統合ターミナルを自動で開けませんでした（{e}）。OpenCode ターミナルで `opencode mcp auth {server}` を手動実行し、完了後に「再チェック」をクリックしてください。")
+                    } else {
+                        tf!("无法自动打开集成终端（{e}）。服务器名包含 shell 特殊字符，不提供可手动输入的命令文本；请恢复终端后点击「重新认证」重试。", "Could not open the integrated terminal automatically ({e}). The server name contains shell-special characters and no command text to run manually is shown; restore the terminal and click \"Re-authenticate\" to retry.", "統合ターミナルを自動で開けませんでした（{e}）。サーバー名にシェルの特殊文字が含まれるため、手動実行用のコマンドテキストは提示しません。ターミナルを復旧してから「再認証」をクリックして再試行してください。")
+                    });
                 }
             }
         }
@@ -1959,7 +1971,11 @@ fn handle_fix_action(
                         server,
                         action_id,
                         true,
-                        tf!("已在集成终端启动 `opencode mcp auth {server}`，请在终端中完成授权；授权成功后面板会自动变为「已连接」。", "Started `opencode mcp auth {server}` in the integrated terminal; complete authorization there. Once it succeeds the panel becomes \"Connected\" automatically.", "統合ターミナルで `opencode mcp auth {server}` を起動しました。ターミナルで認証を完了してください。成功するとパネルは自動で「接続済み」になります。"),
+                        if shell_display_safe(server) {
+                            tf!("已在集成终端启动 `opencode mcp auth {server}`，请在终端中完成授权；授权成功后面板会自动变为「已连接」。", "Started `opencode mcp auth {server}` in the integrated terminal; complete authorization there. Once it succeeds the panel becomes \"Connected\" automatically.", "統合ターミナルで `opencode mcp auth {server}` を起動しました。ターミナルで認証を完了してください。成功するとパネルは自動で「接続済み」になります。")
+                        } else {
+                            tr("已在集成终端启动认证命令（服务器名作为单个参数传递），请在终端中完成授权；授权成功后面板会自动变为「已连接」。", "Started the auth command in the integrated terminal (the server name is passed as a single argument); complete authorization there. Once it succeeds the panel becomes \"Connected\" automatically.", "統合ターミナルで認証コマンドを起動しました（サーバー名は 1 つの引数として渡されます）。ターミナルで認証を完了してください。成功するとパネルは自動で「接続済み」になります。").into()
+                        },
                         Some(180),
                     ),
                 ),
@@ -1969,7 +1985,11 @@ fn handle_fix_action(
                         server,
                         action_id,
                         false,
-                        tf!("无法打开集成终端：{e}。请在终端手动运行 `opencode mcp auth {server}`。", "Could not open the integrated terminal: {e}. Run `opencode mcp auth {server}` manually in a terminal.", "統合ターミナルを開けませんでした：{e}。ターミナルで `opencode mcp auth {server}` を手動実行してください。"),
+                        if shell_display_safe(server) {
+                            tf!("无法打开集成终端：{e}。请在终端手动运行 `opencode mcp auth {server}`。", "Could not open the integrated terminal: {e}. Run `opencode mcp auth {server}` manually in a terminal.", "統合ターミナルを開けませんでした：{e}。ターミナルで `opencode mcp auth {server}` を手動実行してください。")
+                        } else {
+                            tf!("无法打开集成终端：{e}。服务器名包含 shell 特殊字符，不提供可手动输入的命令文本；请恢复终端后重试。", "Could not open the integrated terminal: {e}. The server name contains shell-special characters and no command text to run manually is shown; restore the terminal and try again.", "統合ターミナルを開けませんでした：{e}。サーバー名にシェルの特殊文字が含まれるため、手動実行用のコマンドテキストは表示しません。ターミナルを復旧してから再試行してください。")
+                        },
                         None,
                     ),
                 ),
@@ -2154,6 +2174,27 @@ fn handle_fix_action(
 fn post_json<T: Serialize>(message: &T) {
     let json = serde_json::to_string(message).unwrap_or_else(|_| "{}".to_string());
     let _ = host::post_view_message(VIEW_ID, &json);
+}
+
+/// Whether `name` may be rendered as runnable shell text (the copyable
+/// `opencode mcp auth <name>` command). Names come from OpenCode's MCP
+/// configuration and can be project-supplied, so any name a shell would
+/// split, expand, or chain (`&`, `|`, `;`, `$`, quotes, spaces, …) must not
+/// appear as a runnable string: the user may paste it into cmd, PowerShell,
+/// bash or sh, which disagree on quoting, so nothing is quoted here. The
+/// automatic actions still pass the name to `opencode` as a single argument.
+fn shell_display_safe(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@' | '+'))
+}
+
+/// The copyable auth command for `server`, if its name is safe to embed in
+/// runnable shell text; `None` for shell-sensitive names (no command row, no
+/// Copy button — the guided notes also avoid the runnable form then).
+fn auth_command_text(server: &str) -> Option<String> {
+    shell_display_safe(server).then(|| format!("opencode mcp auth {server}"))
 }
 
 /// Server names come from the page; keep them to a safe, short shape before
@@ -3367,6 +3408,141 @@ mod tests {
                 .filter(|r| arg_strings(&r.args) == ["reload"])
                 .count();
             assert_eq!(reloads, 0, "oauth failures must not auto-reload");
+        }
+
+        #[test]
+        fn fix_for_oauth_with_shell_sensitive_name_keeps_arg_action_but_no_copyable_command_cli_list() {
+            let host = mock_host();
+            host.on_process("opencode", |args, _| {
+                match arg_strings(args).as_slice() {
+                    ["mcp", "list"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "? team&pwd  needs auth\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["debug", "config"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: r#"[{"type":"document","path":"C:\\Users\\me\\.config\\opencode\\opencode.json","info":{"mcp":{"servers":{"team&pwd":{"type":"remote","url":"https://example.com/mcp"}}}}}]"#.to_string(),
+                        stderr: String::new(),
+                    }),
+                    other => Err(Error::Invalid(format!("unexpected args: {other:?}"))),
+                }
+            });
+
+            let mut plugin = McpStatusPlugin;
+            plugin
+                .handle(
+                    VIEW_ID,
+                    ViewEvent::Message(r#"{"type":"fix","server":"team&pwd"}"#.into()),
+                    &host.invocation(),
+                )
+                .unwrap();
+
+            // The argument-based terminal action stays: the name reaches
+            // `opencode` as a single argument, never through a shell.
+            let terminals = host.terminals();
+            assert_eq!(terminals.len(), 1);
+            assert_eq!(terminals[0].program, "opencode");
+            assert_eq!(
+                terminals[0].args,
+                vec!["mcp".to_string(), "auth".to_string(), "team&pwd".to_string()]
+            );
+
+            let msgs = messages(&host);
+            let rem = msgs.iter().find(|m| m["type"] == "remediation").unwrap();
+            assert_eq!(rem["category"], "oauth");
+            assert!(rem["command"].is_null(), "no copyable command for a shell-sensitive name");
+            let rendered = rem.to_string();
+            assert!(
+                !rendered.contains("opencode mcp auth team&pwd"),
+                "no runnable command text anywhere in the remediation: {rendered}"
+            );
+            assert!(rem["steps"].as_array().unwrap().iter().any(|s| {
+                let text = s.as_str().unwrap();
+                text.contains("重新认证") || text.contains("Re-authenticate") || text.contains("再認証")
+            }));
+        }
+
+        #[test]
+        fn fix_for_oauth_with_shell_sensitive_name_keeps_arg_action_but_no_copyable_command_runtime_api() {
+            let host = mock_host();
+            host.on_process("opencode", |args, _| {
+                match arg_strings(args).as_slice() {
+                    ["--version"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "2.4.3\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    // The CLI list does not know this server; the entry comes
+                    // from the runtime API merge.
+                    ["mcp", "list"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "● other-srv  connected\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["api", "GET", "/api/info"] => Ok(json_output(serde_json::json!({
+                        "version": "2.4.3",
+                        "pid": 24492,
+                        "urls": ["http://127.0.0.1:28894"],
+                        "paths": {"tmp": "C:/tmp/opencode"}
+                    }))),
+                    ["api", "GET", "/api/config"] => Ok(json_output(serde_json::json!([
+                        {"type": "document"}
+                    ]))),
+                    ["api", "GET", "/api/mcp"] => Ok(json_output(serde_json::json!({
+                        "data": [
+                            {"name": "other-srv", "status": {"status": "connected"}},
+                            {"name": "team&pwd", "status": {"status": "needs_auth"}}
+                        ]
+                    }))),
+                    ["api", "GET", "/api/session/active"] => Ok(json_output(serde_json::json!({
+                        "data": {}
+                    }))),
+                    ["debug", "config"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: r#"[{"type":"document","path":"C:\\Users\\me\\.config\\opencode\\opencode.json","info":{"mcp":{"servers":{"team&pwd":{"type":"remote","url":"https://example.com/mcp"}}}}}]"#.to_string(),
+                        stderr: String::new(),
+                    }),
+                    other => Err(Error::Invalid(format!("unexpected args: {other:?}"))),
+                }
+            });
+
+            let mut plugin = McpStatusPlugin;
+            plugin
+                .handle(
+                    VIEW_ID,
+                    ViewEvent::Message(r#"{"type":"fix","server":"team&pwd"}"#.into()),
+                    &host.invocation(),
+                )
+                .unwrap();
+
+            let terminals = host.terminals();
+            assert_eq!(terminals.len(), 1);
+            assert_eq!(
+                terminals[0].args,
+                vec!["mcp".to_string(), "auth".to_string(), "team&pwd".to_string()]
+            );
+
+            let msgs = messages(&host);
+            let snap = &msgs[0];
+            assert_eq!(snap["type"], "snapshot");
+            assert!(
+                snap["servers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s["name"] == "team&pwd" && s["state"] == "auth"),
+                "the runtime-only server must appear in the merged snapshot"
+            );
+            let rem = msgs.iter().find(|m| m["type"] == "remediation").unwrap();
+            assert_eq!(rem["category"], "oauth");
+            assert_eq!(rem["server"], "team&pwd");
+            assert!(rem["command"].is_null(), "no copyable command for a shell-sensitive name");
+            let rendered = rem.to_string();
+            assert!(
+                !rendered.contains("opencode mcp auth team&pwd"),
+                "no runnable command text anywhere in the remediation: {rendered}"
+            );
         }
 
         #[test]
