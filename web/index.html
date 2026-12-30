@@ -189,6 +189,19 @@
     color: inherit;
   }
   .notice button:hover { background: var(--hover); border-color: currentColor; }
+  .v1-note {
+    flex: 0 0 auto;
+    margin: 0 8px 8px;
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 5px;
+    background: var(--input);
+    color: var(--fg-muted);
+    font-size: 11.5px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
   .list-wrap { flex: 1 1 auto; overflow: auto; }
   .list { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
   .card {
@@ -422,6 +435,412 @@
     user-select: text;
     -webkit-user-select: text;
   }
+  .runtime-btn {
+    font-size: 10.5px;
+    line-height: 16px;
+    padding: 0 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  .runtime-btn.disconnect {
+    border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+    background: color-mix(in srgb, var(--warning) 10%, var(--input));
+    color: color-mix(in srgb, var(--warning) 82%, var(--fg));
+  }
+  .runtime-btn.disconnect:hover {
+    background: color-mix(in srgb, var(--warning) 18%, var(--input));
+    border-color: var(--warning);
+  }
+  .runtime-btn.connect {
+    border-color: color-mix(in srgb, var(--success) 55%, var(--border));
+    background: color-mix(in srgb, var(--success) 10%, var(--input));
+    color: color-mix(in srgb, var(--success) 82%, var(--fg));
+  }
+  .runtime-btn.connect:hover {
+    background: color-mix(in srgb, var(--success) 18%, var(--input));
+    border-color: var(--success);
+  }
+  details.preview {
+    margin: 8px 8px 2px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--input);
+    min-width: 0;
+  }
+  details.preview > summary {
+    cursor: pointer;
+    user-select: none;
+    padding: 7px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #preview-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .preview-refresh {
+    flex: 0 0 auto;
+    font-size: 10.5px;
+    line-height: 16px;
+    padding: 0 7px;
+    border-radius: 4px;
+    font-weight: 500;
+  }
+  .preview-body {
+    padding: 0 9px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .preview-intro {
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+  }
+  .preview-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    font-size: 11px;
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+  }
+  .preview-meta b { color: var(--fg); font-weight: 600; }
+  .preview-warn {
+    padding: 6px 8px;
+    border-left: 3px solid var(--warning);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--warning) 12%, transparent);
+    color: color-mix(in srgb, var(--warning) 82%, var(--fg));
+    font-size: 11.5px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  .preview-mcp {
+    padding: 7px 8px;
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+    min-width: 0;
+  }
+  .preview-mcp-title { font-size: 11.5px; font-weight: 600; margin-bottom: 4px; }
+  .preview-mcp-row { font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+  .preview-mcp-row + .preview-mcp-row { margin-top: 4px; }
+  .preview-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .preview-chip {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--input);
+    color: var(--fg);
+    overflow-wrap: anywhere;
+  }
+  .preview-chip.mcp {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    color: color-mix(in srgb, var(--accent) 82%, var(--fg));
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .preview-chip.stale {
+    border-color: var(--warning);
+    color: color-mix(in srgb, var(--warning) 85%, var(--fg));
+    background: color-mix(in srgb, var(--warning) 12%, transparent);
+  }
+  .preview-note {
+    font-size: 11px;
+    line-height: 1.55;
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+  }
+  .preview-section-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    margin-top: 2px;
+  }
+  .req-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  details.req-turn {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 6px;
+    background: color-mix(in srgb, var(--fg) 2%, transparent);
+    min-width: 0;
+  }
+  details.req-turn.mcp {
+    border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+  }
+  details.req-turn > summary {
+    cursor: pointer;
+    user-select: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    list-style-position: inside;
+  }
+  .req-turn-count {
+    font-size: 9.5px;
+    line-height: 14px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--input);
+    color: var(--fg-muted);
+    white-space: nowrap;
+  }
+  .req-turn-steps { margin-top: 6px; }
+  details.req-step {
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 4px 6px;
+    background: color-mix(in srgb, var(--fg) 2%, transparent);
+    min-width: 0;
+  }
+  details.req-step.mcp {
+    border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+  }
+  details.req-step > summary {
+    cursor: pointer;
+    user-select: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    list-style-position: inside;
+  }
+  .req-seq { font-family: var(--mono); font-weight: 600; }
+  .req-cat {
+    font-size: 9.5px;
+    line-height: 14px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--input);
+    color: var(--fg-muted);
+    white-space: nowrap;
+  }
+  .req-label {
+    flex: 1 1 120px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--fg);
+  }
+  .req-stats {
+    margin-top: 5px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 10px;
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+  .req-stats b { color: var(--fg); font-weight: 600; }
+  .req-mcp-line {
+    margin-top: 5px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: color-mix(in srgb, var(--accent) 82%, var(--fg));
+    overflow-wrap: anywhere;
+  }
+  .req-question { font-weight: 600; color: var(--fg); }
+  .req-detail-line {
+    margin-top: 5px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .req-detail-line b { color: var(--fg); font-weight: 600; }
+  .req-user-tag {
+    font-size: 9.5px;
+    line-height: 15px;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: color-mix(in srgb, var(--accent) 82%, var(--fg));
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  .req-turn-meta {
+    margin-left: auto;
+    color: var(--fg-muted);
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+  .preview-legend {
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+  }
+  .req-question-box {
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-left: 3px solid var(--accent);
+    border-radius: 4px;
+    background: var(--input);
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+  }
+  .req-question-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--fg);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .req-steps-title {
+    margin-top: 7px;
+    font-size: 10.5px;
+    color: var(--fg-muted);
+  }
+  .req-group {
+    margin-top: 5px;
+    padding: 5px 7px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--fg) 2%, transparent);
+  }
+  .req-group-title {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--fg-muted);
+    margin-bottom: 2px;
+  }
+  .req-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    line-height: 1.65;
+    color: var(--fg-muted);
+  }
+  .req-row.sub { padding-left: 10px; }
+  .req-row.total .req-row-label,
+  .req-row.total .req-row-value { color: var(--fg); font-weight: 600; }
+  .req-row.mcp .req-row-label,
+  .req-row.mcp .req-row-value { color: color-mix(in srgb, var(--accent) 82%, var(--fg)); }
+  .req-row-label { min-width: 0; overflow-wrap: anywhere; }
+  .req-row-value { white-space: nowrap; font-weight: 500; color: var(--fg); }
+  .req-mcp-box {
+    margin-top: 5px;
+    padding: 5px 7px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+  }
+  .req-mcp-title {
+    font-size: 10px;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--accent) 82%, var(--fg));
+    margin-bottom: 2px;
+  }
+  .req-mcp-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    line-height: 1.55;
+    color: var(--fg);
+    overflow-wrap: anywhere;
+  }
+  details.mcp-server {
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+    border-radius: 5px;
+    padding: 4px 6px;
+    background: color-mix(in srgb, var(--accent) 4%, transparent);
+    min-width: 0;
+  }
+  details.mcp-server + details.mcp-server { margin-top: 4px; }
+  details.mcp-server > summary {
+    cursor: pointer;
+    user-select: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    list-style-position: inside;
+  }
+  .mcp-server-name { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
+  .mcp-block-title {
+    margin-top: 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--fg-muted);
+  }
+  details.preview-group { border-top: 1px solid var(--border); padding-top: 6px; min-width: 0; }
+  details.preview-group > summary { cursor: pointer; user-select: none; font-size: 11.5px; font-weight: 600; }
+  .preview-items { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+  details.part {
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 4px 6px;
+    background: color-mix(in srgb, var(--fg) 2%, transparent);
+    min-width: 0;
+  }
+  details.part.mcp {
+    border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+  }
+  details.part > summary {
+    cursor: pointer;
+    user-select: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    list-style-position: inside;
+  }
+  .part-label { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
+  .part-source { color: var(--fg-muted); font-family: var(--mono); font-size: 10px; overflow-wrap: anywhere; }
+  .part-badge {
+    font-size: 9.5px;
+    line-height: 14px;
+    padding: 0 4px;
+    border-radius: 3px;
+    color: color-mix(in srgb, var(--accent) 82%, var(--fg));
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .part-tokens { margin-left: auto; color: var(--fg-muted); white-space: nowrap; }
+  .part-text {
+    margin: 5px 0 0;
+    padding: 6px;
+    border-radius: 4px;
+    background: var(--input);
+    color: var(--fg);
+    font: 10.5px/1.5 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 180px;
+    overflow: auto;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .part-truncated { margin-top: 3px; font-size: 10px; color: var(--fg-muted); }
+  .preview-error {
+    padding: 6px 8px;
+    border-left: 3px solid var(--danger);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--danger) 9%, transparent);
+    color: color-mix(in srgb, var(--danger) 82%, var(--fg));
+    font-size: 11.5px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
   .loading { padding: 18px 10px; text-align: center; color: var(--fg-muted); }
   .spin {
     display: inline-block;
@@ -491,6 +910,7 @@
     <span class="notice-text" id="notice-text"></span>
     <button id="notice-close" type="button" title="关闭提示" aria-label="关闭提示">×</button>
   </div>
+  <div class="v1-note" id="v1-note" hidden></div>
   <div class="list-wrap" id="list-wrap">
     <div class="loading" id="loading"><span class="spin"></span><span id="loading-text">正在读取 MCP 状态…</span></div>
     <div class="error-box" id="error" hidden>
@@ -501,6 +921,13 @@
         <button id="retry">重试</button>
       </div>
     </div>
+    <details class="preview" id="request-preview" hidden>
+      <summary id="preview-summary">
+        <span id="preview-title"></span>
+        <button class="preview-refresh" id="preview-refresh" type="button">刷新</button>
+      </summary>
+      <div class="preview-body" id="preview-body"></div>
+    </details>
     <div class="list" id="list" hidden></div>
     <div class="empty" id="empty" hidden></div>
     <details class="raw" id="raw" hidden>
@@ -518,7 +945,8 @@
   var REFRESH_TIMEOUT_MS = 25000;
   var FIX_TIMEOUT_MS = 60000;
   var ACTION_TIMEOUT_MS = 60000;
-  var NOTICE_AUTO_HIDE_MS = 8000;
+  var NOTICE_AUTO_HIDE_MS = 6000;
+  var SUCCESS_AUTO_HIDE_MS = 6000;
   var LANG_KEY = "mcpStatusLang";
 
   var I18N = {
@@ -563,7 +991,51 @@
       actionNotSent: "无法连接到 OpenIDEA 插件后端，操作未发送。",
       fixTimeout: "{1} 的诊断请求超时，请稍后重试。",
       actionTimeout: "{1} 的修复操作响应超时，请稍后重试。",
-      permissionsNotice: "已请求打开 设置 → 插件 → MCP Status 权限设置。"
+      permissionsNotice: "已请求打开 设置 → 插件 → MCP Status 权限设置。",
+      runtimeDisconnect: "临时断开", runtimeConnect: "临时连接",
+      runtimeDisconnectTitle: "仅本次运行临时断开此 MCP（重启或重新加载后恢复配置状态）；不会修改配置文件",
+      runtimeConnectTitle: "仅本次运行临时连接此 MCP（重启或重新加载后恢复配置状态）；不会修改配置文件",
+      runtimeScopeTip: "作用范围：当前 OpenCode 后台服务 × 当前项目目录（仅本次运行，不修改配置文件）\n• 同一项目目录下之后新建的 task/session（OpenIDEA 或终端默认 opencode）：受影响，不再携带该 MCP 的指令/工具\n• 点击前已打开的 session：可能保留旧指令，直到新建会话\n• 其他项目目录、opencode --standalone 或连接其他 server：不受影响\n• 关闭/重开 OpenIDEA 窗口：不恢复（后台服务仍在运行）\n• 点「连接」、opencode reload、重启后台服务或重启 OpenCode：恢复配置中的状态",
+      v1Note: "当前 OpenCode 为 v1：MCP 状态列表与修复引导仍可使用；「请求内容」和「临时连接 / 断开」需要 OpenCode v2（可在终端运行 opencode upgrade 升级）。",
+      previewRefresh: "刷新", previewRefreshing: "刷新中…",
+      previewRefreshTitle: "刷新请求内容（不会自动更新，点击后才获取最新内容）",
+      previewManualNote: "此区域不会自动更新，点击标题旁的「刷新」获取最新内容。",
+      previewSummary: "请求内容 · 共 {1} tokens",
+      previewSummarySteps: "请求内容 · 最近 {1} 次提问",
+      previewSummaryNext: "请求内容 · 下一次请求",
+      previewIntro: "下面展示本会话下一次请求会发给服务器的内容：系统提示词和工具定义（总计 tokens 还包含对话记录等上下文）。",
+      previewIntroSteps: "下面是你最近 {1} 次点 submit 发送的提问；一次提问可能触发多次模型请求（工具调用会多轮请求）。点开提问可查看每次模型请求发给服务器的数据。",
+      previewLegend: "「用户提问」是你在聊天框输入的文字；「含 MCP」表示该次模型请求的系统提示词或工具定义里包含 MCP 内容。",
+      previewRecentTitle: "最近 {1} 次提问（最新在前）",
+      previewSharedNote: "同一会话中各次模型请求的系统提示词和工具定义基本相同，下面是当前内容（点开可看原文）；带 MCP 标记的条目属于 MCP 内容。",
+      previewNoRequests: "此会话还没有已发送的请求记录。",
+      reqTurnCount: "{1} 次模型请求", reqQuestionUnknown: "（未找到对应提问）",
+      reqUserTag: "用户提问", reqTurnMeta: "{1} 次模型请求 · 最新 {2} tokens",
+      reqStepsTitle: "这次提问触发的模型请求（{1} 次，最新在前）",
+      reqMcpBadge: "含 MCP", reqGroupSent: "发给服务器的内容",
+      reqGroupOutput: "模型返回", reqGroupCache: "缓存与变化",
+      reqMcpDetailTitle: "此请求携带的 MCP 内容",
+      reqMcpGuidanceMeta: "MCP 指令 {1} 字符", reqMcpToolsMeta: "{1} 个 MCP 工具",
+      reqMcpToolsUnknown: "MCP 工具",
+      reqSent: "发送总计", reqSystem: "系统提示词", reqTools: "工具定义",
+      reqContext: "对话上下文等", reqMcp: "其中 MCP 内容", reqOutput: "模型输出",
+      reqReasoning: "思考", reqCacheRead: "缓存命中", reqDelta: "比上次新增",
+      reqQuestion: "用户问题", reqStepLabel: "步骤内容",
+      previewStateRunning: "回复中", previewStateIdle: "空闲",
+      previewSourceLive: "实时测量", previewSourceEstimated: "估算",
+      previewModel: "模型", previewTotal: "总计", previewSeq: "序号",
+      previewMcpTitle: "MCP 内容",
+      previewMcpNone: "此请求不包含 MCP 内容。",
+      previewMcpGuidance: "MCP 指令（随系统提示词发送）",
+      previewMcpTools: "MCP 工具（可被模型调用）",
+      previewMcpTotal: "MCP 内容合计约 {1} tokens",
+      previewStaleWarn: "注意：{1} 在当前配置中已断开，但此会话的请求仍携带其旧指令。断开只影响新建会话；请新建会话重新提问后再查看这里。",
+      previewNewSessionNote: "运行期临时连接/断开只对本次运行有效（重启或重新加载后恢复配置状态），并且只影响之后新建的会话；已打开的会话会保留旧指令。",
+      previewCodeModeNote: "当前启用了 Code Mode：MCP 工具通过 execute 动态调用，可能不出现在工具定义列表中；这里显示的是实际进入请求的文本与工具。",
+      previewSystemGroup: "系统提示词（{1} 段） · {2} tokens",
+      previewToolsGroup: "工具定义（{1} 个） · {2} tokens",
+      previewTruncated: "（内容较长，仅显示前 {1} 个字符）",
+      previewNoText: "（无文本）"
     },
     en: {
       pageTitle: "MCP Status",
@@ -606,7 +1078,51 @@
       actionNotSent: "Cannot connect to the OpenIDEA plugin backend; the action was not sent.",
       fixTimeout: "The diagnosis request for {1} timed out; try again later.",
       actionTimeout: "The repair action for {1} timed out; try again later.",
-      permissionsNotice: "Requested to open Settings → Plugins → MCP Status permissions."
+      permissionsNotice: "Requested to open Settings → Plugins → MCP Status permissions.",
+      runtimeDisconnect: "Disconnect", runtimeConnect: "Connect",
+      runtimeDisconnectTitle: "Temporarily disconnect this MCP for this run only (restarting or reloading restores the configured state); configuration files are not modified",
+      runtimeConnectTitle: "Temporarily connect this MCP for this run only (restarting or reloading restores the configured state); configuration files are not modified",
+      runtimeScopeTip: "Scope: current OpenCode background service × current project directory (this run only; configuration files are not modified)\n• New tasks/sessions created afterwards in the same project directory (OpenIDEA or terminal default opencode): affected — no longer carry this MCP's instructions/tools\n• Sessions already open before the click: may keep old instructions until a new session is created\n• Other project directories, opencode --standalone, or another server: unaffected\n• Closing/reopening the OpenIDEA window: does not reset it (the background service keeps running)\n• Clicking Connect, opencode reload, restarting the background service or OpenCode: restores the configured state",
+      v1Note: "OpenCode v1 detected: the MCP status list and repair guidance still work; \"Request contents\" and temporary Connect / Disconnect require OpenCode v2 (run opencode upgrade in a terminal to upgrade).",
+      previewRefresh: "Refresh", previewRefreshing: "Refreshing…",
+      previewRefreshTitle: "Refresh request contents (no auto-update; fetches the latest only when clicked)",
+      previewManualNote: "This area does not update automatically; click \"Refresh\" next to the title to fetch the latest content.",
+      previewSummary: "Request contents · {1} tokens total",
+      previewSummarySteps: "Request contents · last {1} questions",
+      previewSummaryNext: "Request contents · next request",
+      previewIntro: "Below is what this session's next request will send to the server: the system prompt and tool definitions (the token total also includes conversation history and other context).",
+      previewIntroSteps: "Below are the last {1} messages you submitted; one submit can trigger several model requests (tool calls add rounds). Expand a question to see what each model request sent to the server.",
+      previewLegend: "\"User message\" is the text you typed in the chat box; \"Has MCP\" means that model request's system prompt or tool definitions include MCP content.",
+      previewRecentTitle: "Last {1} questions (newest first)",
+      previewSharedNote: "The system prompt and tool definitions are largely the same across model requests in a session; below is the current content (expand to view the text). Entries marked MCP are MCP content.",
+      previewNoRequests: "This session has no sent requests yet.",
+      reqTurnCount: "{1} model requests", reqQuestionUnknown: "(question not found)",
+      reqUserTag: "User message", reqTurnMeta: "{1} model requests · latest {2} tokens",
+      reqStepsTitle: "Model requests triggered by this question ({1}, newest first)",
+      reqMcpBadge: "Has MCP", reqGroupSent: "Sent to the server",
+      reqGroupOutput: "Model response", reqGroupCache: "Cache & change",
+      reqMcpDetailTitle: "MCP content in this request",
+      reqMcpGuidanceMeta: "MCP instructions {1} chars", reqMcpToolsMeta: "{1} MCP tools",
+      reqMcpToolsUnknown: "MCP tools",
+      reqSent: "Sent total", reqSystem: "System prompt", reqTools: "Tool definitions",
+      reqContext: "Conversation context etc.", reqMcp: "of which MCP", reqOutput: "Output",
+      reqReasoning: "Reasoning", reqCacheRead: "Cache read", reqDelta: "New vs previous",
+      reqQuestion: "User question", reqStepLabel: "Step",
+      previewStateRunning: "replying", previewStateIdle: "idle",
+      previewSourceLive: "live measured", previewSourceEstimated: "estimated",
+      previewModel: "Model", previewTotal: "Total", previewSeq: "Seq",
+      previewMcpTitle: "MCP content",
+      previewMcpNone: "This request does not contain MCP content.",
+      previewMcpGuidance: "MCP instructions (sent with the system prompt)",
+      previewMcpTools: "MCP tools (callable by the model)",
+      previewMcpTotal: "MCP content total ≈ {1} tokens",
+      previewStaleWarn: "Note: {1} is disconnected in the current configuration, but this session's request still carries its old instructions. Disconnect only affects new sessions; start a new session, ask again, then check here.",
+      previewNewSessionNote: "Runtime connect/disconnect lasts only for this run (restarting or reloading restores the configured state) and only affects sessions created afterwards; already-open sessions keep old instructions.",
+      previewCodeModeNote: "Code Mode is enabled: MCP tools are called dynamically through execute and may not appear in the tool definition list; this shows the text and tools actually carried by the request.",
+      previewSystemGroup: "System prompt ({1} parts) · {2} tokens",
+      previewToolsGroup: "Tool definitions ({1}) · {2} tokens",
+      previewTruncated: "(long content; showing the first {1} characters only)",
+      previewNoText: "(no text)"
     },
     ja: {
       pageTitle: "MCP ステータス",
@@ -649,7 +1165,51 @@
       actionNotSent: "OpenIDEA プラグイン バックエンドに接続できないため、操作は送信されませんでした。",
       fixTimeout: "{1} の診断リクエストがタイムアウトしました。後で再試行してください。",
       actionTimeout: "{1} の修復操作の応答がタイムアウトしました。後で再試行してください。",
-      permissionsNotice: "設定 → プラグイン → MCP Status の権限設定を開くよう要求しました。"
+      permissionsNotice: "設定 → プラグイン → MCP Status の権限設定を開くよう要求しました。",
+      runtimeDisconnect: "一時切断", runtimeConnect: "一時接続",
+      runtimeDisconnectTitle: "今回の実行中のみこの MCP を一時的に切断します（再起動・再読み込みで設定状態に戻ります）。設定ファイルは変更しません",
+      runtimeConnectTitle: "今回の実行中のみこの MCP を一時的に接続します（再起動・再読み込みで設定状態に戻ります）。設定ファイルは変更しません",
+      runtimeScopeTip: "適用範囲：現在の OpenCode バックグラウンドサービス × 現在のプロジェクトディレクトリ（今回の実行中のみ有効、設定ファイルは変更しません）\n• 同じプロジェクトディレクトリで後から作成する task/session（OpenIDEA またはターミナルの通常の opencode）：影響あり。この MCP の指示・ツールを含まなくなります\n• クリック前に開いていた session：新しいセッションを作るまで古い指示が残る場合があります\n• 他のプロジェクトディレクトリ、opencode --standalone、別の server：影響なし\n• OpenIDEA のウィンドウを閉じて開き直す：元に戻りません（バックグラウンドサービスが動き続けます）\n• 「接続」をクリック、opencode reload、バックグラウンドサービスまたは OpenCode の再起動：設定状態に戻ります",
+      v1Note: "現在の OpenCode は v1 です：MCP の状態一覧と修復案内は利用できますが、「リクエスト内容」と一時接続/切断には OpenCode v2 が必要です（ターミナルで opencode upgrade を実行して更新できます）。",
+      previewRefresh: "更新", previewRefreshing: "更新中…",
+      previewRefreshTitle: "リクエスト内容を更新（自動更新せず、クリック時のみ最新を取得）",
+      previewManualNote: "この領域は自動更新されません。最新の内容を取得するには、タイトル横の「更新」をクリックしてください。",
+      previewSummary: "リクエスト内容 · 合計 {1} tokens",
+      previewSummarySteps: "リクエスト内容 · 直近 {1} 件の質問",
+      previewSummaryNext: "リクエスト内容 · 次のリクエスト",
+      previewIntro: "以下はこのセッションの次のリクエストがサーバーへ送信する内容（システムプロンプトとツール定義）です（合計 tokens には会話履歴などのコンテキストも含まれます）。",
+      previewIntroSteps: "以下は直近 {1} 回の送信（submit）メッセージです。1 回の送信でツール呼び出しなどにより複数のモデルリクエストが発生することがあります。質問を開くと各モデルリクエストがサーバーへ送信した内容を確認できます。",
+      previewLegend: "「ユーザーの質問」はチャット欄に入力した文字です。「MCP あり」は、そのモデルリクエストのシステムプロンプトまたはツール定義に MCP 内容が含まれていることを示します。",
+      previewRecentTitle: "直近 {1} 件の質問（新しい順）",
+      previewSharedNote: "同じセッション内では各モデルリクエストのシステムプロンプトとツール定義はほぼ同じです。以下は現在の内容です（開くと原文を表示）。MCP マークの付いた項目は MCP 内容です。",
+      previewNoRequests: "このセッションにはまだ送信されたリクエストがありません。",
+      reqTurnCount: "{1} 回のモデルリクエスト", reqQuestionUnknown: "（対応する質問が見つかりません）",
+      reqUserTag: "ユーザーの質問", reqTurnMeta: "{1} 回のモデルリクエスト · 最新 {2} tokens",
+      reqStepsTitle: "この質問で発生したモデルリクエスト（{1} 件、新しい順）",
+      reqMcpBadge: "MCP あり", reqGroupSent: "サーバーへ送信した内容",
+      reqGroupOutput: "モデルの返答", reqGroupCache: "キャッシュと変化",
+      reqMcpDetailTitle: "このリクエストに含まれる MCP 内容",
+      reqMcpGuidanceMeta: "MCP 指示 {1} 文字", reqMcpToolsMeta: "MCP ツール {1} 件",
+      reqMcpToolsUnknown: "MCP ツール",
+      reqSent: "送信合計", reqSystem: "システムプロンプト", reqTools: "ツール定義",
+      reqContext: "会話コンテキストなど", reqMcp: "うち MCP 内容", reqOutput: "モデル出力",
+      reqReasoning: "思考", reqCacheRead: "キャッシュヒット", reqDelta: "前回からの増加",
+      reqQuestion: "ユーザーの質問", reqStepLabel: "ステップ内容",
+      previewStateRunning: "応答中", previewStateIdle: "待機中",
+      previewSourceLive: "ライブ計測", previewSourceEstimated: "推定",
+      previewModel: "モデル", previewTotal: "合計", previewSeq: "連番",
+      previewMcpTitle: "MCP 内容",
+      previewMcpNone: "このリクエストには MCP 内容が含まれていません。",
+      previewMcpGuidance: "MCP 指示（システムプロンプトに含めて送信）",
+      previewMcpTools: "MCP ツール（モデルが呼び出し可能）",
+      previewMcpTotal: "MCP 内容の合計：約 {1} tokens",
+      previewStaleWarn: "注意：{1} は現在の設定では切断されていますが、このセッションのリクエストには古い指示が残っています。切断は新しいセッションにのみ反映されます。新しいセッションを作成して質問し直してから、ここを再確認してください。",
+      previewNewSessionNote: "実行時の一時接続/切断は今回の実行中のみ有効で（再起動・再読み込みで設定状態に戻る）、その後新しく作成したセッションにのみ反映されます。開いているセッションには古い指示が残ります。",
+      previewCodeModeNote: "Code Mode が有効です。MCP ツールは execute から動的に呼ばれるため、ツール定義一覧に表示されない場合があります。ここには実際にリクエストへ入るテキストとツールを表示します。",
+      previewSystemGroup: "システムプロンプト（{1} 件） · {2} tokens",
+      previewToolsGroup: "ツール定義（{1} 件） · {2} tokens",
+      previewTruncated: "（内容が長いため、先頭 {1} 文字のみ表示）",
+      previewNoText: "（テキストなし）"
     }
   };
 
@@ -701,7 +1261,11 @@
     $("notice-close").title = t("closeNotice");
     $("notice-close").setAttribute("aria-label", t("closeNotice"));
     $("lang").value = currentLang;
+    $("preview-refresh").textContent = t("previewRefresh");
+    $("preview-refresh").title = t("previewRefreshTitle");
+    $("v1-note").textContent = t("v1Note");
     updateFoot();
+    if (state.previewSnap) renderRequestPreview(state.previewSnap);
   }
 
   var state = {
@@ -719,7 +1283,11 @@
     busyServers: Object.create(null),
     pendingActions: Object.create(null),
     readyState: null,
-    notice: null
+    notice: null,
+    previewKey: "",
+    previewSnap: null,
+    previewWanted: false,
+    previewLoading: false
   };
 
   var $ = function (id) { return document.getElementById(id); };
@@ -736,6 +1304,10 @@
   var rawTextEl = $("raw-text");
   var noticeEl = $("notice");
   var noticeTextEl = $("notice-text");
+  var previewEl = $("request-preview");
+  var previewTitleEl = $("preview-title");
+  var previewRefreshBtn = $("preview-refresh");
+  var previewBodyEl = $("preview-body");
 
   function stateLabel(st) {
     var key = "state_" + st;
@@ -899,11 +1471,12 @@
   }
 
   function requestRefresh(manual) {
-    if (state.busy) return;
+    if (state.busy) return false;
     if (anyFixOrActionBusy()) {
       if (manual) footEl.textContent = t("footBusyFix");
-      return;
+      return false;
     }
+    if (manual) state.previewWanted = true;
     state.busy = true;
     state.busyStarted = Date.now();
     state.pointerAt = Date.now();
@@ -920,6 +1493,10 @@
       state.busy = false;
       state.busyStarted = 0;
       state.lastOk = false;
+      state.previewWanted = false;
+      state.previewLoading = false;
+      previewRefreshBtn.disabled = false;
+      previewRefreshBtn.textContent = t("previewRefresh");
       $("refresh").disabled = false;
       loadingEl.hidden = true;
       showError({
@@ -927,7 +1504,23 @@
         hint: t("backendErrHint")
       }, "");
       updateFoot();
+      return false;
     }
+    return true;
+  }
+
+  function requestPreviewRefresh() {
+    if (state.previewLoading) return;
+    state.previewLoading = true;
+    previewRefreshBtn.disabled = true;
+    previewRefreshBtn.textContent = t("previewRefreshing");
+    if (!requestRefresh(true)) {
+      state.previewLoading = false;
+      previewRefreshBtn.disabled = false;
+      previewRefreshBtn.textContent = t("previewRefresh");
+      return;
+    }
+    previewEl.open = true;
   }
 
   function stateClass(st) {
@@ -1165,6 +1758,28 @@
     return box;
   }
 
+  function renderRuntimeToggleBtn(name, st) {
+    var action = st === "disabled" ? "connect" : "disconnect";
+    var btn = el("button", "runtime-btn " + action);
+    btn.type = "button";
+    var pending = state.pendingActions[name];
+    var busy = !!state.busyServers[name];
+    var isThis = pending && pending.action === action;
+    var label = action === "connect" ? t("runtimeConnect") : t("runtimeDisconnect");
+    if (isThis) {
+      btn.appendChild(el("span", "spin mini"));
+      btn.appendChild(document.createTextNode(" " + label + "…"));
+      btn.disabled = true;
+    } else {
+      btn.textContent = label;
+      if (pending || busy) btn.disabled = true;
+    }
+    btn.title = (action === "connect" ? t("runtimeConnectTitle") : t("runtimeDisconnectTitle")) +
+      "\n\n" + t("runtimeScopeTip");
+    if (!btn.disabled) btn.onclick = function () { requestAction(name, action); };
+    return btn;
+  }
+
   function renderCard(server) {
     var name = String(server.name || "");
     var st = typeof server.state === "string" ? server.state : "unknown";
@@ -1194,7 +1809,15 @@
     }
 
     var needsFix = !!name && (st === "failed" || st === "auth" || st === "disabled" || st === "unknown");
-    if (needsFix) card.appendChild(renderFixRow(name, st));
+    var runtimeToggle = !!(state.snapshot && state.snapshot.runtimeToggle);
+    var fixRow = needsFix ? renderFixRow(name, st) : null;
+    var toggleBtn = (name && runtimeToggle) ? renderRuntimeToggleBtn(name, st) : null;
+    if (fixRow && toggleBtn) fixRow.appendChild(toggleBtn);
+    if (fixRow) {
+      card.appendChild(fixRow);
+    } else if (toggleBtn) {
+      head.appendChild(toggleBtn);
+    }
 
     if (name && state.remediations[name]) {
       card.appendChild(renderRemediation(name, state.remediations[name]));
@@ -1220,6 +1843,271 @@
     var rem = state.remediations[name];
     if (rem) card.appendChild(renderRemediation(name, rem));
     return card;
+  }
+
+  function formatNumber(n) {
+    var num = Number(n || 0);
+    try { return num.toLocaleString(localeTag()); } catch (_) { return String(num); }
+  }
+
+  function listJoin(items) {
+    return (items || []).join(currentLang === "en" ? ", " : "、");
+  }
+
+  function previewSourceLabel(src) {
+    if (src === "live") return t("previewSourceLive");
+    if (src === "estimated") return t("previewSourceEstimated");
+    return src || "";
+  }
+
+  function appendPreviewPart(parent, part) {
+    var box = el("details", "part" + (part.isMcp ? " mcp" : ""));
+    var summary = document.createElement("summary");
+    if (part.isMcp) summary.appendChild(el("span", "part-badge", "MCP"));
+    summary.appendChild(el("span", "part-label", part.label || part.source || t("unnamed")));
+    if (part.tokens) summary.appendChild(el("span", "part-tokens", formatNumber(part.tokens) + " tokens"));
+    box.appendChild(summary);
+    var text = typeof part.text === "string" ? part.text : "";
+    box.appendChild(el("pre", "part-text", text || t("previewNoText")));
+    if (part.truncated) {
+      box.appendChild(el("div", "part-truncated", t("previewTruncated", formatNumber(text.length))));
+    }
+    parent.appendChild(box);
+  }
+
+  function appendPreviewGroup(parent, titleKey, items, totalTokens, open) {
+    if (!items || !items.length) return;
+    var group = el("details", "preview-group");
+    if (open) group.open = true;
+    group.appendChild(el("summary", null, t(titleKey, formatNumber(items.length), formatNumber(totalTokens))));
+    var list = el("div", "preview-items");
+    items.forEach(function (part) { appendPreviewPart(list, part); });
+    group.appendChild(list);
+    parent.appendChild(group);
+  }
+
+  function truncateUi(text, max) {
+    var value = String(text || "");
+    return value.length > max ? value.slice(0, max) + "…" : value;
+  }
+
+  function reqRow(label, value, cls) {
+    var row = el("div", "req-row" + (cls ? " " + cls : ""));
+    row.appendChild(el("span", "req-row-label", label));
+    row.appendChild(el("b", "req-row-value", formatNumber(value) + " tokens"));
+    return row;
+  }
+
+  function reqGroup(title, rows) {
+    var group = el("div", "req-group");
+    if (title) group.appendChild(el("div", "req-group-title", title));
+    rows.forEach(function (row) { group.appendChild(row); });
+    return group;
+  }
+
+  function renderMcpServer(entry) {
+    var box = el("details", "mcp-server");
+    var summary = document.createElement("summary");
+    summary.appendChild(el("span", "part-badge", "MCP"));
+    summary.appendChild(el("span", "mcp-server-name", entry.name || t("reqMcpToolsUnknown")));
+    var meta = [];
+    if (entry.guidance.length) {
+      var chars = entry.guidance.reduce(function (a, b) { return a + (b.chars || 0); }, 0);
+      meta.push(t("reqMcpGuidanceMeta", formatNumber(chars)));
+    }
+    if (entry.tools.length) meta.push(t("reqMcpToolsMeta", formatNumber(entry.tools.length)));
+    if (meta.length) summary.appendChild(el("span", "part-tokens", meta.join(" · ")));
+    box.appendChild(summary);
+
+    entry.guidance.forEach(function (block) {
+      if (block.text) {
+        box.appendChild(el("div", "mcp-block-title", t("previewMcpGuidance")));
+        box.appendChild(el("pre", "part-text", block.text));
+        if (block.truncated) {
+          box.appendChild(el("div", "part-truncated", t("previewTruncated", formatNumber(block.chars || 0))));
+        }
+      }
+    });
+    entry.tools.forEach(function (tool) {
+      var tbox = el("details", "part");
+      var tsummary = document.createElement("summary");
+      tsummary.appendChild(el("span", "part-label", tool.label || t("unnamed")));
+      if (tool.tokens) tsummary.appendChild(el("span", "part-tokens", formatNumber(tool.tokens) + " tokens"));
+      tbox.appendChild(tsummary);
+      var text = typeof tool.text === "string" ? tool.text : "";
+      tbox.appendChild(el("pre", "part-text", text || t("previewNoText")));
+      if (tool.truncated) tbox.appendChild(el("div", "part-truncated", t("previewTruncated", formatNumber(text.length))));
+      box.appendChild(tbox);
+    });
+    if (!entry.guidance.length && !entry.tools.length) {
+      box.appendChild(el("div", "preview-note", t("previewMcpNone")));
+    }
+    return box;
+  }
+
+  function renderRequestStep(step, pv, guidance, mcpTools) {
+    var hasMcp = (pv.mcpTokens || 0) > 0;
+    var box = el("details", "req-step" + (hasMcp ? " mcp" : ""));
+    var summary = document.createElement("summary");
+    if (step.seq) summary.appendChild(el("span", "req-seq", "#" + formatNumber(step.seq)));
+    if (step.primary) summary.appendChild(el("span", "req-cat", step.primary));
+    summary.appendChild(el("span", "req-label", step.label || t("unnamed")));
+    if (hasMcp) summary.appendChild(el("span", "part-badge", t("reqMcpBadge")));
+    summary.appendChild(el("span", "part-tokens", formatNumber(step.prompt || 0) + " tokens"));
+    box.appendChild(summary);
+
+    var sentRows = [
+      reqRow(t("reqSent"), step.prompt || 0, "total"),
+      reqRow(t("reqSystem"), pv.systemTokens || 0, "sub"),
+      reqRow(t("reqTools"), pv.toolsTokens || 0, "sub")
+    ];
+    var contextTokens = Math.max(0, (step.prompt || 0) - (pv.systemTokens || 0) - (pv.toolsTokens || 0));
+    sentRows.push(reqRow(t("reqContext"), contextTokens, "sub"));
+    if (hasMcp) sentRows.push(reqRow(t("reqMcp"), pv.mcpTokens || 0, "sub mcp"));
+    box.appendChild(reqGroup(t("reqGroupSent"), sentRows));
+
+    if (hasMcp) {
+      var mcpBox = el("div", "req-mcp-box");
+      mcpBox.appendChild(el("div", "req-mcp-title", t("reqMcpDetailTitle")));
+      var entries = [];
+      var byName = Object.create(null);
+      var entryFor = function (name) {
+        var key = name || "";
+        if (!byName[key]) {
+          byName[key] = { name: key, guidance: [], tools: [] };
+          entries.push(byName[key]);
+        }
+        return byName[key];
+      };
+      var blocks = Array.isArray(pv.mcpGuidanceBlocks) ? pv.mcpGuidanceBlocks : [];
+      blocks.forEach(function (block) { entryFor(block.name).guidance.push(block); });
+      guidance.forEach(function (name) {
+        var entry = entryFor(name);
+        if (!entry.guidance.length) {
+          entry.guidance.push({ name: name, text: "", chars: 0, truncated: false });
+        }
+      });
+      var toolParts = (Array.isArray(pv.tools) ? pv.tools : []).filter(function (tp) { return tp.isMcp; });
+      toolParts.forEach(function (tp) { entryFor(tp.mcpServer || "").tools.push(tp); });
+      if (!entries.length && mcpTools.length) {
+        mcpTools.forEach(function (name) {
+          entryFor("").tools.push({ label: name, tokens: 0, text: "" });
+        });
+      }
+      entries.forEach(function (entry) { mcpBox.appendChild(renderMcpServer(entry)); });
+      box.appendChild(mcpBox);
+    }
+
+    var outRows = [];
+    if (step.output) outRows.push(reqRow(t("reqOutput"), step.output));
+    if (step.reasoning) outRows.push(reqRow(t("reqReasoning"), step.reasoning));
+    if (outRows.length) box.appendChild(reqGroup(t("reqGroupOutput"), outRows));
+
+    var cacheRows = [];
+    if (step.cacheRead) cacheRows.push(reqRow(t("reqCacheRead"), step.cacheRead));
+    if (step.delta) cacheRows.push(reqRow(t("reqDelta"), step.delta));
+    if (cacheRows.length) box.appendChild(reqGroup(t("reqGroupCache"), cacheRows));
+    return box;
+  }
+
+  function groupStepsByTurn(steps) {
+    var turns = [];
+    var byKey = Object.create(null);
+    steps.forEach(function (step) {
+      var key = step.turnId || ("step:" + (step.messageId || step.seq));
+      var turn = byKey[key];
+      if (!turn) {
+        turn = { key: key, question: step.question || "", steps: [] };
+        byKey[key] = turn;
+        turns.push(turn);
+      }
+      turn.steps.push(step);
+    });
+    return turns;
+  }
+
+  function renderRequestTurn(turn, pv, guidance, mcpTools) {
+    var hasMcp = (pv.mcpTokens || 0) > 0;
+    var latest = turn.steps[turn.steps.length - 1];
+    var box = el("details", "req-turn" + (hasMcp ? " mcp" : ""));
+    var summary = document.createElement("summary");
+    summary.appendChild(el("span", "req-user-tag", t("reqUserTag")));
+    summary.appendChild(el("span", turn.question ? "req-label req-question" : "req-label",
+      turn.question ? truncateUi(turn.question, 56) : t("reqQuestionUnknown")));
+    if (turn.question) summary.title = turn.question;
+    summary.appendChild(el("span", "req-turn-meta",
+      t("reqTurnMeta", formatNumber(turn.steps.length), formatNumber(latest.prompt || 0))));
+    if (hasMcp) summary.appendChild(el("span", "part-badge", t("reqMcpBadge")));
+    box.appendChild(summary);
+
+    if (turn.question) {
+      var qbox = el("div", "req-question-box");
+      qbox.appendChild(el("span", "req-user-tag", t("reqUserTag")));
+      qbox.appendChild(el("div", "req-question-text", turn.question));
+      box.appendChild(qbox);
+    }
+
+    box.appendChild(el("div", "req-steps-title", t("reqStepsTitle", formatNumber(turn.steps.length))));
+    var list = el("div", "req-list req-turn-steps");
+    for (var i = turn.steps.length - 1; i >= 0; i--) {
+      list.appendChild(renderRequestStep(turn.steps[i], pv, guidance, mcpTools));
+    }
+    box.appendChild(list);
+    return box;
+  }
+
+  function renderRequestPreview(snap) {
+    var pv = snap && snap.ok ? snap.requestPreview : null;
+    var key = pv ? currentLang + "|" + JSON.stringify(pv) : "";
+    if (key === state.previewKey) return;
+    state.previewKey = key;
+    previewEl.hidden = !pv;
+    previewTitleEl.textContent = "";
+    previewBodyEl.textContent = "";
+    if (!pv) return;
+
+    var steps = Array.isArray(pv.steps) ? pv.steps : [];
+    var hasSteps = steps.length > 0;
+    var turns = hasSteps ? groupStepsByTurn(steps) : [];
+    previewTitleEl.textContent = hasSteps
+      ? t("previewSummarySteps", formatNumber(turns.length))
+      : t("previewSummaryNext");
+
+    previewBodyEl.appendChild(el(
+      "div",
+      "preview-intro",
+      (hasSteps ? t("previewIntroSteps", formatNumber(turns.length)) : t("previewIntro")) +
+        " " + t("previewManualNote")
+    ));
+
+    if (pv.error) {
+      previewBodyEl.appendChild(el("div", "preview-error", pv.error));
+      return;
+    }
+
+    var stale = Array.isArray(pv.staleMcpServers) ? pv.staleMcpServers : [];
+    if (stale.length) {
+      previewBodyEl.appendChild(el("div", "preview-warn", t("previewStaleWarn", listJoin(stale))));
+    }
+
+    var guidance = Array.isArray(pv.mcpGuidanceServers) ? pv.mcpGuidanceServers : [];
+    var mcpTools = Array.isArray(pv.mcpTools) ? pv.mcpTools : [];
+
+    if (hasSteps) {
+      previewBodyEl.appendChild(el(
+        "div",
+        "preview-section-title",
+        t("previewRecentTitle", formatNumber(turns.length))
+      ));
+      previewBodyEl.appendChild(el("div", "preview-legend", t("previewLegend")));
+      var reqList = el("div", "req-list");
+      for (var ti = turns.length - 1; ti >= 0; ti--) {
+        reqList.appendChild(renderRequestTurn(turns[ti], pv, guidance, mcpTools));
+      }
+      previewBodyEl.appendChild(reqList);
+    } else {
+      previewBodyEl.appendChild(el("div", "preview-note", t("previewNoRequests")));
+    }
   }
 
   function renderList() {
@@ -1271,7 +2159,20 @@
     state.snapshot = snap;
     $("refresh").disabled = false;
     loadingEl.hidden = true;
+    $("v1-note").hidden = snap.cliKind !== "v1";
     renderReadiness(snap);
+    if (state.previewWanted || !state.previewSnap) {
+      state.previewWanted = false;
+      state.previewLoading = false;
+      previewRefreshBtn.disabled = false;
+      previewRefreshBtn.textContent = t("previewRefresh");
+      if (snap && snap.ok) {
+        state.previewSnap = snap;
+        renderRequestPreview(snap);
+      } else if (!state.previewSnap) {
+        renderRequestPreview(snap);
+      }
+    }
 
     if (!snap.ok) {
       renderSummary(snap);
@@ -1301,7 +2202,8 @@
         if ((was && was !== "connected") || hadRem) {
           state.successes[name] = {
             title: t("connectedTitle"),
-            summary: t("connectedSummary", name)
+            summary: t("connectedSummary", name),
+            at: Date.now()
           };
           if (hadRem) delete state.remediations[name];
           if (was !== "connected") transitions.push(name);
@@ -1362,7 +2264,8 @@
         title: t("connectedTitle"),
         summary: typeof msg.summary === "string" && msg.summary
           ? msg.summary
-          : t("connectedSummary", name)
+          : t("connectedSummary", name),
+        at: Date.now()
       };
       renderList();
       updateFoot();
@@ -1389,7 +2292,12 @@
     if (!name) return;
     delete state.pendingActions[name];
 
-    var wait = Number(msg.waitSeconds || 0);
+    var isRuntimeToggle = msg.action === "connect" || msg.action === "disconnect";
+    if (isRuntimeToggle && msg.ok) {
+      // Re-probe quickly while the service applies the runtime change.
+      state.fastUntil = Date.now() + 15000;
+    }
+    var wait = isRuntimeToggle ? 0 : Number(msg.waitSeconds || 0);
     if (wait > 0) {
       state.fastUntil = Date.now() + Math.min(wait + 10, 240) * 1000;
       var message = typeof msg.message === "string" && msg.message
@@ -1502,6 +2410,10 @@
     if (state.busy && now - state.busyStarted > REFRESH_TIMEOUT_MS) {
       state.busy = false;
       state.busyStarted = 0;
+      state.previewWanted = false;
+      state.previewLoading = false;
+      previewRefreshBtn.disabled = false;
+      previewRefreshBtn.textContent = t("previewRefresh");
       $("refresh").disabled = false;
       changed = true;
     }
@@ -1517,6 +2429,14 @@
       if (rem && rem.status === "waiting" && rem.deadline && now >= rem.deadline) {
         rem.status = "expired";
         rem.deadline = 0;
+        changed = true;
+      }
+    });
+
+    Object.keys(state.successes).forEach(function (name) {
+      var success = state.successes[name];
+      if (success && success.at && now - success.at > SUCCESS_AUTO_HIDE_MS) {
+        delete state.successes[name];
         changed = true;
       }
     });
@@ -1573,6 +2493,13 @@
   $("refresh").onclick = function () { requestRefresh(true); };
   $("retry").onclick = function () { requestRefresh(true); };
   $("ready-recheck").onclick = function () { requestRefresh(true); };
+  previewRefreshBtn.onclick = function (ev) {
+    if (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+    requestPreviewRefresh();
+  };
   $("open-permissions").onclick = function () {
     if (send({ type: "open-permissions" })) {
       setNotice(t("permissionsNotice"), "info");

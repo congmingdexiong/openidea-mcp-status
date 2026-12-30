@@ -251,12 +251,677 @@ struct ServerEntry {
     detail: String,
 }
 
+/// One prompt slice (system instruction or tool definition) in the request
+/// inspector.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct PreviewPart {
+    label: String,
+    source: String,
+    chars: usize,
+    tokens: u64,
+    text: String,
+    truncated: bool,
+    is_mcp: bool,
+    /// MCP server this tool definition belongs to (empty when unknown).
+    mcp_server: String,
+}
+
+/// One `<server name="...">` block extracted from `core/mcp-guidance`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct McpGuidanceBlock {
+    name: String,
+    text: String,
+    chars: usize,
+    truncated: bool,
+}
+
+/// One request (provider step) in the session's recent history.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct PreviewStep {
+    seq: u64,
+    message_id: String,
+    /// The user message (submit) that triggered this request.
+    turn_id: String,
+    /// The user message that triggered this request (empty when unknown).
+    question: String,
+    label: String,
+    primary: String,
+    prompt: u64,
+    input: u64,
+    output: u64,
+    reasoning: u64,
+    cache_read: u64,
+    cache_write: u64,
+    delta: u64,
+}
+
+/// Snapshot of what the latest request in the project's newest/active session
+/// carries (OpenCode v2 experimental context API).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct RequestPreview {
+    session_id: String,
+    session_title: String,
+    /// running | idle
+    session_state: &'static str,
+    /// live | estimated
+    prompt_source: String,
+    through_seq: u64,
+    model: Option<String>,
+    total_tokens: u64,
+    window_limit: Option<u64>,
+    system_tokens: u64,
+    tools_tokens: u64,
+    system: Vec<PreviewPart>,
+    tools: Vec<PreviewPart>,
+    /// Up to the last 10 requests (provider steps) in the session's active epoch.
+    steps: Vec<PreviewStep>,
+    /// MCP servers whose instructions are embedded in core/mcp-guidance.
+    mcp_guidance_servers: Vec<String>,
+    /// Per-server instruction blocks extracted from core/mcp-guidance.
+    mcp_guidance_blocks: Vec<McpGuidanceBlock>,
+    mcp_guidance_tokens: u64,
+    /// Tool names in the request's tool definitions that belong to MCP servers.
+    mcp_tools: Vec<String>,
+    /// Total tokens attributed to MCP-related content in this request.
+    mcp_tokens: u64,
+    /// Guidance servers that are currently disabled: an already-open session
+    /// can keep old instructions after a runtime disconnect.
+    stale_mcp_servers: Vec<String>,
+    code_mode: bool,
+    error: Option<String>,
+}
+
+impl RequestPreview {
+    fn unavailable(
+        session_id: String,
+        session_title: String,
+        session_state: &'static str,
+        error: Option<String>,
+    ) -> Self {
+        Self {
+            session_id,
+            session_title,
+            session_state,
+            prompt_source: String::new(),
+            through_seq: 0,
+            model: None,
+            total_tokens: 0,
+            window_limit: None,
+            system_tokens: 0,
+            tools_tokens: 0,
+            system: Vec::new(),
+            tools: Vec::new(),
+            steps: Vec::new(),
+            mcp_guidance_servers: Vec::new(),
+            mcp_guidance_blocks: Vec::new(),
+            mcp_guidance_tokens: 0,
+            mcp_tools: Vec::new(),
+            mcp_tokens: 0,
+            stale_mcp_servers: Vec::new(),
+            code_mode: false,
+            error,
+        }
+    }
+}
+
+/// Maximum prompt text kept for one inspector entry. The MCP guidance block
+/// uses the system limit so its server list stays inspectable.
+const PREVIEW_SYSTEM_TEXT_CHARS: usize = 6000;
+const PREVIEW_TOOL_TEXT_CHARS: usize = 1600;
+const PREVIEW_RECENT_TURNS: usize = 10;
+
+/// Extracts MCP server names from `core/mcp-guidance` (`<server name="...">`).
+fn parse_guidance_servers(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(pos) = rest.find("<server") {
+        let after = &rest[pos + "<server".len()..];
+        let Some(end) = after.find('>') else { break };
+        let attrs = &after[..end];
+        if let Some(name) = parse_xml_attr(attrs, "name") {
+            if !name.is_empty() && !out.iter().any(|existing| existing == &name) {
+                out.push(name);
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+/// Splits `core/mcp-guidance` into one block per `<server name="...">`.
+fn parse_guidance_blocks(text: &str) -> Vec<McpGuidanceBlock> {
+    const MAX_BLOCK_CHARS: usize = 4000;
+    let mut out: Vec<McpGuidanceBlock> = Vec::new();
+    let mut rest = text;
+    while let Some(pos) = rest.find("<server") {
+        let after = &rest[pos + "<server".len()..];
+        let Some(gt) = after.find('>') else { break };
+        let attrs = &after[..gt];
+        let body_start = &after[gt + 1..];
+        let (body, next) = if let Some(end) = body_start.find("</server>") {
+            (&body_start[..end], &body_start[end + "</server>".len()..])
+        } else if let Some(next_start) = body_start.find("<server") {
+            (&body_start[..next_start], &body_start[next_start..])
+        } else {
+            (body_start, "")
+        };
+        if let Some(name) = parse_xml_attr(attrs, "name") {
+            if !name.is_empty() {
+                let trimmed = body.trim();
+                let chars = trimmed.chars().count();
+                let truncated = chars > MAX_BLOCK_CHARS;
+                out.push(McpGuidanceBlock {
+                    name,
+                    text: if truncated {
+                        truncate(trimmed, MAX_BLOCK_CHARS)
+                    } else {
+                        trimmed.to_string()
+                    },
+                    chars,
+                    truncated,
+                });
+            }
+        }
+        rest = next;
+    }
+    out
+}
+
+fn parse_xml_attr(attrs: &str, key: &str) -> Option<String> {
+    let lower = attrs.to_ascii_lowercase();
+    let key_lower = key.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(rel) = lower[from..].find(&key_lower) {
+        let at = from + rel;
+        let boundary_ok = at == 0
+            || attrs[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_whitespace());
+        let after = &attrs[at + key_lower.len()..];
+        let trimmed = after.trim_start();
+        if boundary_ok && trimmed.starts_with('=') {
+            let value = trimmed[1..].trim_start();
+            let quote = value.chars().next()?;
+            if quote == '"' || quote == '\'' {
+                let body = &value[1..];
+                if let Some(end) = body.find(quote) {
+                    return Some(body[..end].trim().to_string());
+                }
+            } else {
+                let end = value
+                    .find(|c: char| c.is_whitespace() || c == '/' || c == '>')
+                    .unwrap_or(value.len());
+                if end > 0 {
+                    return Some(value[..end].trim().to_string());
+                }
+            }
+        }
+        from = at + key_lower.len();
+    }
+    None
+}
+
+fn runtime_mcp_names(mcp: Option<&Value>) -> Vec<String> {
+    mcp.and_then(|doc| doc.get("data"))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("name").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn runtime_mcp_state<'a>(mcp: Option<&'a Value>, name: &str) -> Option<&'a str> {
+    mcp.and_then(|doc| doc.get("data"))
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items.iter().find(|item| {
+                item.get("name").and_then(Value::as_str) == Some(name)
+            })
+        })
+        .and_then(|item| item.get("status"))
+        .and_then(|status| status.get("status"))
+        .and_then(Value::as_str)
+}
+
+fn is_mcp_source(source: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    lower == "core/mcp-guidance" || lower.contains("mcp")
+}
+
+fn tool_is_mcp(label: &str, source: &str, server_names: &[String]) -> bool {
+    let hay = format!("{label} {source}").to_ascii_lowercase();
+    if hay.contains("mcp") {
+        return true;
+    }
+    server_names.iter().any(|name| {
+        let needle = name.trim().to_ascii_lowercase();
+        !needle.is_empty() && hay.contains(&needle)
+    })
+}
+
+fn tool_mcp_server(label: &str, source: &str, server_names: &[String]) -> String {
+    let hay = format!("{label} {source}").to_ascii_lowercase();
+    server_names
+        .iter()
+        .filter(|name| !name.trim().is_empty())
+        .find(|name| hay.contains(&name.trim().to_ascii_lowercase()))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn preview_part(item: &Value, max_chars: usize, is_mcp: bool) -> PreviewPart {
+    let text = item.get("text").and_then(Value::as_str).unwrap_or_default();
+    let chars = item
+        .get("chars")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or_else(|| text.chars().count());
+    let truncated = text.chars().count() > max_chars;
+    let text = if truncated {
+        truncate(text, max_chars)
+    } else {
+        text.to_string()
+    };
+    PreviewPart {
+        label: item
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        source: item
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        chars,
+        tokens: item.get("tokens").and_then(Value::as_u64).unwrap_or(0),
+        text,
+        truncated,
+        is_mcp,
+        mcp_server: String::new(),
+    }
+}
+
+/// Builds the request preview from a `context/usage` response.
+fn parse_request_preview(
+    session_id: String,
+    session_title: String,
+    session_state: &'static str,
+    usage: &Value,
+    runtime_mcp: Option<&Value>,
+) -> RequestPreview {
+    let data = usage.get("data").unwrap_or(usage);
+    let mut preview = RequestPreview::unavailable(session_id, session_title, session_state, None);
+    let Some(prompt) = data.get("prompt") else {
+        preview.error = Some(tr(
+            "此会话还没有已测量的请求内容。",
+            "This session has no measured request content yet.",
+            "このセッションにはまだ計測されたリクエスト内容がありません。",
+        ).to_string());
+        return preview;
+    };
+    if let Some(source) = prompt.get("source").and_then(Value::as_str) {
+        preview.prompt_source = source.to_string();
+    }
+    preview.through_seq = data.get("throughSeq").and_then(Value::as_u64).unwrap_or(0);
+    let window = data.get("window");
+    preview.total_tokens = data
+        .get("estimatedTotal")
+        .and_then(Value::as_u64)
+        .or_else(|| window.and_then(|w| w.get("measured")).and_then(Value::as_u64))
+        .unwrap_or(0);
+    preview.window_limit = window.and_then(|w| w.get("limit")).and_then(Value::as_u64);
+    preview.model = window
+        .and_then(|w| w.get("model"))
+        .and_then(|model| {
+            let provider = model.get("providerID").and_then(Value::as_str).unwrap_or("");
+            let id = model.get("id").and_then(Value::as_str).unwrap_or("");
+            match (provider.is_empty(), id.is_empty()) {
+                (false, false) => Some(format!("{provider}/{id}")),
+                (false, true) => Some(provider.to_string()),
+                (true, false) => Some(id.to_string()),
+                (true, true) => None,
+            }
+        });
+
+    let runtime_names = runtime_mcp_names(runtime_mcp);
+    let system_items = prompt.get("system").and_then(Value::as_array);
+    if let Some(items) = system_items {
+        for item in items {
+            let source = item.get("source").and_then(Value::as_str).unwrap_or("");
+            let is_mcp = is_mcp_source(source);
+            let part = preview_part(item, PREVIEW_SYSTEM_TEXT_CHARS, is_mcp);
+            preview.system_tokens = preview.system_tokens.saturating_add(part.tokens);
+            if part.source.eq_ignore_ascii_case("core/mcp-guidance") {
+                let raw_text = item.get("text").and_then(Value::as_str).unwrap_or_default();
+                preview.mcp_guidance_tokens = part.tokens;
+                preview.mcp_guidance_servers = parse_guidance_servers(raw_text);
+                preview.mcp_guidance_blocks = parse_guidance_blocks(raw_text);
+            }
+            if part.source.to_ascii_lowercase().contains("codemode") {
+                preview.code_mode = true;
+            }
+            if is_mcp {
+                preview.mcp_tokens = preview.mcp_tokens.saturating_add(part.tokens);
+            }
+            preview.system.push(part);
+        }
+    }
+
+    if let Some(items) = prompt.get("tools").and_then(Value::as_array) {
+        for item in items {
+            let label = item.get("label").and_then(Value::as_str).unwrap_or("");
+            let source = item.get("source").and_then(Value::as_str).unwrap_or("");
+            let is_mcp = tool_is_mcp(label, source, &runtime_names);
+            let mut part = preview_part(item, PREVIEW_TOOL_TEXT_CHARS, is_mcp);
+            preview.tools_tokens = preview.tools_tokens.saturating_add(part.tokens);
+            if is_mcp {
+                part.mcp_server = tool_mcp_server(label, source, &runtime_names);
+                preview.mcp_tools.push(part.label.clone());
+                preview.mcp_tokens = preview.mcp_tokens.saturating_add(part.tokens);
+            }
+            preview.tools.push(part);
+        }
+    }
+
+    if let Some(items) = data.get("steps").and_then(Value::as_array) {
+        for item in items {
+            preview.steps.push(PreviewStep {
+                seq: item.get("seq").and_then(Value::as_u64).unwrap_or(0),
+                message_id: item
+                    .get("messageID")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                turn_id: String::new(),
+                question: String::new(),
+                label: item
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                primary: item
+                    .get("primary")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                prompt: item.get("prompt").and_then(Value::as_u64).unwrap_or(0),
+                input: item.get("input").and_then(Value::as_u64).unwrap_or(0),
+                output: item.get("output").and_then(Value::as_u64).unwrap_or(0),
+                reasoning: item.get("reasoning").and_then(Value::as_u64).unwrap_or(0),
+                cache_read: item.get("cacheRead").and_then(Value::as_u64).unwrap_or(0),
+                cache_write: item.get("cacheWrite").and_then(Value::as_u64).unwrap_or(0),
+                delta: item.get("delta").and_then(Value::as_u64).unwrap_or(0),
+            });
+        }
+    }
+
+    // An already-open session keeps the instructions it was built with even
+    // after a runtime disconnect; flag those servers for the panel.
+    if runtime_mcp.is_some() {
+        preview.stale_mcp_servers = preview
+            .mcp_guidance_servers
+            .iter()
+            .filter(|name| runtime_mcp_state(runtime_mcp, name) == Some("disabled"))
+            .cloned()
+            .collect();
+    }
+    preview
+}
+
+/// Text of a user message: the session message API puts it in `text`; some
+/// shapes carry text parts under `content` instead.
+fn message_user_text(message: &Value) -> String {
+    if let Some(text) = message.get("text").and_then(Value::as_str) {
+        return text.trim().to_string();
+    }
+    let parts = message.get("content").and_then(Value::as_array);
+    let mut out = String::new();
+    if let Some(parts) = parts {
+        for part in parts {
+            if part.get("type").and_then(Value::as_str) == Some("text") {
+                if let Some(text) = part.get("text").and_then(Value::as_str) {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    out.push_str(text.trim());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Attaches the user question that triggered each recent request step by
+/// finding the nearest preceding user message in the session's message list.
+fn attach_step_questions(preview: &mut RequestPreview, messages: &Value) {
+    const PREVIEW_QUESTION_CHARS: usize = 400;
+    let Some(items) = messages.get("data").and_then(Value::as_array) else {
+        return;
+    };
+    let mut briefs: Vec<(u64, String, bool, String)> = items
+        .iter()
+        .map(|item| {
+            let created = item
+                .get("time")
+                .and_then(|time| time.get("created"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let id = item
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let is_user = item.get("type").and_then(Value::as_str) == Some("user");
+            let text = if is_user {
+                message_user_text(item)
+            } else {
+                String::new()
+            };
+            (created, id, is_user, text)
+        })
+        .collect();
+    briefs.sort_by_key(|brief| brief.0);
+
+    for step in &mut preview.steps {
+        let step_time = briefs
+            .iter()
+            .find(|brief| brief.1 == step.message_id)
+            .map(|brief| brief.0);
+        let Some(step_time) = step_time else { continue };
+        if let Some(user) = briefs
+            .iter()
+            .rev()
+            .find(|brief| brief.2 && brief.0 <= step_time && !brief.3.is_empty())
+        {
+            step.turn_id = user.1.clone();
+            step.question = truncate(&user.3, PREVIEW_QUESTION_CHARS);
+        }
+    }
+    prune_steps_to_recent_turns(&mut preview.steps);
+}
+
+/// Keeps only the steps belonging to the last `PREVIEW_RECENT_TURNS` user
+/// submits. Steps without a mapped user message count as their own turn.
+fn prune_steps_to_recent_turns(steps: &mut Vec<PreviewStep>) {
+    let key_of = |step: &PreviewStep| {
+        if step.turn_id.is_empty() {
+            step.message_id.clone()
+        } else {
+            step.turn_id.clone()
+        }
+    };
+    let mut keys: Vec<String> = Vec::new();
+    for step in steps.iter() {
+        let key = key_of(step);
+        if !keys.iter().any(|existing| *existing == key) {
+            keys.push(key);
+        }
+    }
+    if keys.len() <= PREVIEW_RECENT_TURNS {
+        return;
+    }
+    let keep: std::collections::HashSet<String> = keys[keys.len() - PREVIEW_RECENT_TURNS..]
+        .iter()
+        .cloned()
+        .collect();
+    steps.retain(|step| keep.contains(&key_of(step)));
+}
+
+/// Internal capture sessions created by the opencode-mem plugin are empty and
+/// should not shadow the user's real conversation when picking the newest one.
+fn is_capture_session(session: &Value) -> bool {
+    session
+        .get("title")
+        .and_then(Value::as_str)
+        .map(|title| title.trim().eq_ignore_ascii_case("opencode-mem-capture"))
+        .unwrap_or(false)
+}
+
+/// Finds an active session that belongs to this project by its directory.
+fn active_project_session<'a>(active: Option<&'a Value>, project_dir: &str) -> Option<(&'a str, &'a Value)> {
+    let data = active.and_then(|a| a.get("data")).and_then(Value::as_object)?;
+    let want = normalize_dir(project_dir);
+    data.iter().find_map(|(id, session)| {
+        if !usable_active_session_id(id) {
+            return None;
+        }
+        let dir = session_directory(session)?;
+        (normalize_dir(dir) == want).then_some((id.as_str(), session))
+    })
+}
+
+/// Collects the latest request content for this project from the OpenCode v2
+/// experimental context APIs. Returns `None` on v1, without a project path, or
+/// when the project has no sessions yet.
+fn collect_request_preview(
+    ctx: &Invocation,
+    cli: CliKind,
+    project_dir: Option<&str>,
+    runtime_mcp: Option<&Value>,
+    active: Option<&Value>,
+) -> Option<RequestPreview> {
+    if cli == CliKind::V1 {
+        return None;
+    }
+    let project_dir = project_dir?;
+    let session_id;
+    let session_title;
+    let session_state: &'static str;
+
+    if let Some((id, session)) = active_project_session(active, project_dir) {
+        session_id = id.to_string();
+        session_state = "running";
+        session_title = session
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or(id)
+            .to_string();
+    } else {
+        session_state = "idle";
+        let path = format!(
+            "/api/session?limit=10&order=desc&directory={}",
+            percent_encode(project_dir)
+        );
+        let list = api_probe(ctx, &path);
+        let want = normalize_dir(project_dir);
+        let found = list
+            .value
+            .as_ref()
+            .and_then(|v| v.get("data"))
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                let candidates: Vec<&Value> = items
+                    .iter()
+                    .filter(|item| {
+                        session_directory(item)
+                            .map(|dir| normalize_dir(dir) == want)
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                candidates
+                    .iter()
+                    .find(|item| !is_capture_session(item))
+                    .or_else(|| candidates.first())
+                    .copied()
+            })?;
+        session_id = found.get("id").and_then(Value::as_str)?.to_string();
+        session_title = found
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or(&session_id)
+            .to_string();
+    }
+
+    if !usable_active_session_id(&session_id) {
+        return Some(RequestPreview::unavailable(
+            session_id,
+            session_title,
+            session_state,
+            Some(tr(
+                "会话 ID 无法用于读取请求内容。",
+                "The session ID cannot be used to read request content.",
+                "セッション ID をリクエスト内容の読み取りに使用できません。",
+            ).to_string()),
+        ));
+    }
+
+    let path = format!(
+        "/api/experimental/session/{session_id}/context/usage?includeText=true"
+    );
+    let probe = api_probe(ctx, &path);
+    match probe.value {
+        Some(value) => {
+            let mut preview = parse_request_preview(
+                session_id.clone(),
+                session_title,
+                session_state,
+                &value,
+                runtime_mcp,
+            );
+            let messages_path = format!(
+                "/api/session/{}/message?limit=100&order=desc",
+                percent_encode(&session_id)
+            );
+            if let Some(messages) = api_probe(ctx, &messages_path).value {
+                attach_step_questions(&mut preview, &messages);
+            }
+            Some(preview)
+        }
+        None => Some(RequestPreview::unavailable(
+            session_id,
+            session_title,
+            session_state,
+            probe.error.or_else(|| Some(tr(
+                "无法读取此会话的请求内容。",
+                "Could not read the request content for this session.",
+                "このセッションのリクエスト内容を読み取れませんでした。",
+            ).to_string())),
+        )),
+    }
+}
+
 /// Whether the current OpenCode session is ready to accept a question.
 ///
 /// This is derived from the running OpenCode service's own API rather than the
 /// CLI alone: `/api/info` proves the service is alive, `/api/config` proves the
 /// config documents were loaded, `/api/mcp` reveals servers still `pending`,
-/// and `/api/session/active` reveals a session currently generating a reply.
+/// and `/api/session/active` reveals a session currently generating a reply
+/// (active entries without a directory are resolved via `/api/session/<id>`
+/// so sessions in other projects do not make this project busy).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Readiness {
@@ -303,6 +968,12 @@ struct Snapshot {
     other: usize,
     raw: Option<String>,
     lang: &'static str,
+    /// Detected OpenCode CLI generation: v1 | v2 | unknown.
+    cli_kind: &'static str,
+    /// Whether runtime MCP connect/disconnect toggles are available (v2).
+    runtime_toggle: bool,
+    /// Request inspector for the project's active/newest session (v2 only).
+    request_preview: Option<RequestPreview>,
 }
 
 impl Snapshot {
@@ -323,6 +994,9 @@ impl Snapshot {
             other: 0,
             raw: None,
             lang: lang().code(),
+            cli_kind: CliKind::Unknown.code(),
+            runtime_toggle: false,
+            request_preview: None,
         }
     }
 
@@ -347,6 +1021,9 @@ impl Snapshot {
             other: total.saturating_sub(connected + failed),
             raw,
             lang: lang().code(),
+            cli_kind: CliKind::Unknown.code(),
+            runtime_toggle: false,
+            request_preview: None,
         }
     }
 }
@@ -543,20 +1220,34 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
     };
     let raw = raw.filter(|text| !text.trim().is_empty());
 
-    let (readiness, runtime_mcp) = match cli.kind {
+    let (readiness, runtime_mcp, active) = match cli.kind {
         // v1 has no `opencode api`/background service: the successful
         // `mcp list` run is itself the health probe.
-        CliKind::V1 => (readiness_from_cli_list(cli.version_str(), &servers), None),
+        CliKind::V1 => (readiness_from_cli_list(cli.version_str(), &servers), None, None),
         // v2 (or unknown generation): probe the background service API.
         CliKind::V2 | CliKind::Unknown => {
             let check = collect_v2_readiness(ctx, cli.kind);
-            (check.readiness, check.runtime_mcp)
+            (check.readiness, check.runtime_mcp, check.active)
         }
     };
     // The runtime document (v2) is authoritative for the connection states.
     let servers = merge_runtime_status(servers, runtime_mcp.as_ref());
     let connected = servers.iter().filter(|s| s.state == "connected").count();
     let failed = servers.iter().filter(|s| s.state == "failed").count();
+    let project_dir = ctx.project().and_then(|p| p.root().ok());
+    let runtime_toggle = cli.kind != CliKind::V1
+        && (readiness.service_url.is_some() || runtime_mcp.is_some());
+    let request_preview = if runtime_toggle {
+        collect_request_preview(
+            ctx,
+            cli.kind,
+            project_dir.as_deref(),
+            runtime_mcp.as_ref(),
+            active.as_ref(),
+        )
+    } else {
+        None
+    };
     host::log(
         LogLevel::Info,
         &format!(
@@ -569,7 +1260,11 @@ fn collect_snapshot(ctx: &Invocation) -> Snapshot {
             failed
         ),
     );
-    Snapshot::from_servers(servers, raw, readiness)
+    let mut snapshot = Snapshot::from_servers(servers, raw, readiness);
+    snapshot.cli_kind = cli.kind.code();
+    snapshot.runtime_toggle = runtime_toggle;
+    snapshot.request_preview = request_preview;
+    snapshot
 }
 
 /// One `opencode api GET <path>` result, keeping the failure reason for
@@ -613,31 +1308,77 @@ fn api_probe(ctx: &Invocation, path: &str) -> ApiProbe {
     }
 }
 
-/// Readiness plus the runtime MCP document, so the server list can be merged
-/// with the authoritative runtime status.
+/// Runs `opencode api POST <path>` for runtime-only MCP connect/disconnect.
+/// The endpoint returns 204 with no body, so only the exit status matters.
+fn api_post(ctx: &Invocation, path: &str) -> Result<(), String> {
+    let result = run_opencode(
+        ctx,
+        tr("更新 MCP 运行状态", "Update runtime MCP state", "MCP の実行状態を更新する"),
+        &["api", "POST", path],
+    );
+    match result {
+        Ok(output) if output.status == Some(0) => Ok(()),
+        Ok(output) => {
+            let reason = output_failure(&output);
+            host::log(
+                LogLevel::Warn,
+                &format!("[mcp-status] api POST {path} failed: {reason}"),
+            );
+            Err(reason)
+        }
+        Err(e) => {
+            host::log(
+                LogLevel::Warn,
+                &format!("[mcp-status] api POST {path} failed: {e}"),
+            );
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Readiness plus the runtime MCP document and enriched active sessions, so
+/// the server list and request preview can reuse the same probes.
 struct ReadinessCheck {
     readiness: Readiness,
     /// `/api/mcp` document (v2 only); `None` on v1 or when the probe failed.
     runtime_mcp: Option<Value>,
+    /// `/api/session/active` with project directories filled in when known.
+    active: Option<Value>,
+}
+
+/// Adds the project location to an OpenCode v2 API path so MCP state is read
+/// from the current project rather than the service's default location.
+fn api_path_with_location(path: &str, project_dir: Option<&str>) -> String {
+    let Some(dir) = project_dir.map(str::trim).filter(|dir| !dir.is_empty()) else {
+        return path.to_string();
+    };
+    let sep = if path.contains('?') { '&' } else { '?' };
+    format!("{path}{sep}location%5Bdirectory%5D={}", percent_encode(dir))
 }
 
 /// Collects the readiness signals from the OpenCode v2 background service API.
 fn collect_v2_readiness(ctx: &Invocation, cli: CliKind) -> ReadinessCheck {
+    let project_dir = ctx.project().and_then(|p| p.root().ok());
     let info = api_probe(ctx, "/api/info");
     let config = api_probe(ctx, "/api/config");
-    let mcp = api_probe(ctx, "/api/mcp");
+    let mcp_path = api_path_with_location("/api/mcp", project_dir.as_deref());
+    let mcp = api_probe(ctx, &mcp_path);
     let active = api_probe(ctx, "/api/session/active");
-    let project_dir = ctx.project().and_then(|p| p.root().ok());
+    let active = enrich_active_directories(ctx, active.value, project_dir.as_deref());
     let readiness = readiness_from_probes(
         info.value.as_ref(),
         config.value.as_ref(),
         mcp.value.as_ref(),
-        active.value.as_ref(),
+        active.as_ref(),
         project_dir.as_deref(),
         info.error.as_deref(),
         cli,
     );
-    ReadinessCheck { readiness, runtime_mcp: mcp.value }
+    ReadinessCheck {
+        readiness,
+        runtime_mcp: mcp.value,
+        active,
+    }
 }
 
 /// Builds the NOT-READY state used when `/api/info` cannot be read.
@@ -831,8 +1572,8 @@ fn readiness_from_probes(
     if session_busy_for_project(active, project_dir) {
         return Readiness {
             state: "busy",
-            title: tr("BUSY · 当前会话正在回复中", "BUSY · The current session is replying", "BUSY · 現在のセッションが応答中です").into(),
-            detail: tr("OpenCode 已就绪，但当前会话正在生成回复，请等待完成后再提问。", "OpenCode is ready, but the current session is generating a reply; wait for it to finish before asking.", "OpenCode は準備完了ですが、現在のセッションが応答を生成中です。完了してから質問してください。").into(),
+            title: tr("BUSY · 此项目有会话正在回复中", "BUSY · A session in this project is replying", "BUSY · このプロジェクトのセッションが応答中です").into(),
+            detail: tr("OpenCode 已就绪，但此项目中有一个会话正在生成回复，请等待完成后再提问。", "OpenCode is ready, but a session in this project is generating a reply; wait for it to finish before asking.", "OpenCode は準備完了ですが、このプロジェクトでセッションが応答を生成中です。完了してから質問してください。").into(),
             ..ready
         };
     }
@@ -992,21 +1733,85 @@ fn session_busy_for_project(active: Option<&Value>, project_dir: Option<&str>) -
         return true;
     };
     let want = normalize_dir(project_dir);
-    let mut saw_directory = false;
-    for session in data.values() {
-        if let Some(dir) = session
-            .get("location")
-            .and_then(|l| l.get("directory"))
-            .and_then(Value::as_str)
-            .or_else(|| session.get("directory").and_then(Value::as_str))
-        {
-            saw_directory = true;
-            if normalize_dir(dir) == want {
-                return true;
-            }
+    // Only a session proven to live in this project makes it busy. Entries
+    // whose directory is unknown (for example when the detail lookup failed)
+    // must not block the project: a stale or foreign session would otherwise
+    // show BUSY forever.
+    data.values().any(|session| {
+        session_directory(session)
+            .map(|dir| normalize_dir(dir) == want)
+            .unwrap_or(false)
+    })
+}
+
+/// Directory of a session document (`/api/session/<id>` or an enriched
+/// `/api/session/active` entry).
+fn session_directory(session: &Value) -> Option<&str> {
+    session
+        .get("location")
+        .and_then(|l| l.get("directory"))
+        .and_then(Value::as_str)
+        .or_else(|| session.get("directory").and_then(Value::as_str))
+}
+
+/// Whether a session id can be interpolated into `/api/session/<id>` safely.
+fn usable_active_session_id(id: &str) -> bool {
+    id.starts_with("ses_")
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Adds the project directory to active sessions that don't carry one.
+///
+/// OpenCode 2.7's `/api/session/active` only returns `{"type":"running"}` per
+/// session id (see the `SessionActive` schema), so the directory has to come
+/// from `GET /api/session/<id>`. Without it every active session in the
+/// server process (other projects included) was mistaken for a session in the
+/// current project and showed BUSY here.
+fn enrich_active_directories(
+    ctx: &Invocation,
+    active: Option<Value>,
+    project_dir: Option<&str>,
+) -> Option<Value> {
+    let mut active = active?;
+    if project_dir.is_none() {
+        return Some(active);
+    }
+    let ids: Vec<String> = active
+        .get("data")
+        .and_then(Value::as_object)
+        .map(|data| {
+            data.iter()
+                .filter(|(id, session)| {
+                    session_directory(session).is_none() && usable_active_session_id(id)
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return Some(active);
+    }
+    let Some(data) = active.get_mut("data").and_then(Value::as_object_mut) else {
+        return Some(active);
+    };
+    for id in ids {
+        let detail = api_probe(ctx, &format!("/api/session/{id}"));
+        let Some(dir) = detail
+            .value
+            .as_ref()
+            .and_then(|v| v.get("data"))
+            .and_then(session_directory)
+        else {
+            continue;
+        };
+        if let Some(Value::Object(session)) = data.get_mut(&id) {
+            session.insert("directory".to_string(), Value::String(dir.to_string()));
         }
     }
-    !saw_directory
+    Some(active)
 }
 
 fn normalize_dir(path: &str) -> String {
@@ -2118,6 +2923,81 @@ fn handle_fix_action(
                 ),
             }
         }
+        "connect" | "disconnect" => {
+            let enabling = action_id == "connect";
+            if detect_cli(ctx).kind == CliKind::V1 {
+                (
+                    None,
+                    action_result(
+                        server,
+                        action_id,
+                        false,
+                        tr(
+                            "OpenCode v1 不支持运行期临时连接/断开 MCP；请修改配置后重启 OpenCode 会话。",
+                            "OpenCode v1 does not support runtime MCP connect/disconnect; edit the configuration and restart the OpenCode session.",
+                            "OpenCode v1 は MCP の実行時接続/切断に対応していません。設定を変更して OpenCode セッションを再起動してください。",
+                        ),
+                        None,
+                    ),
+                )
+            } else {
+                let project_dir = ctx.project().and_then(|p| p.root().ok());
+                let endpoint = if enabling { "connect" } else { "disconnect" };
+                let base = format!(
+                    "/api/experimental/mcp/{}/{}",
+                    percent_encode(server),
+                    endpoint
+                );
+                let path = api_path_with_location(&base, project_dir.as_deref());
+                match api_post(ctx, &path) {
+                    Ok(()) => {
+                        let snapshot = collect_snapshot(ctx);
+                        let message = if enabling {
+                            tf!(
+                                "已临时连接 {}（仅本次运行有效，重启或重新加载后恢复配置状态）。新建会话后可在「请求内容」确认。",
+                                "Temporarily connected {} (this run only; restarting or reloading restores the configured state). Start a new session and check \"Request contents\" to confirm.",
+                                "{} を一時的に接続しました（今回の実行中のみ有効で、再起動または再読み込みで設定状態に戻ります）。新しいセッションを開始し、「リクエスト内容」で確認できます。",
+                                server
+                            )
+                        } else {
+                            tf!(
+                                "已临时断开 {}（仅本次运行有效，重启或重新加载后恢复配置状态）。已打开的会话可能仍保留旧指令，请新建会话并在「请求内容」中确认。",
+                                "Temporarily disconnected {} (this run only; restarting or reloading restores the configured state). Already-open sessions may keep old instructions; start a new session and check \"Request contents\" to confirm.",
+                                "{} を一時的に切断しました（今回の実行中のみ有効で、再起動または再読み込みで設定状態に戻ります）。開いているセッションには古い指示が残る場合があります。新しいセッションを開始し、「リクエスト内容」で確認してください。",
+                                server
+                            )
+                        };
+                        (Some(snapshot), action_result(server, action_id, true, message, None))
+                    }
+                    Err(reason) => (
+                        None,
+                        action_result(
+                            server,
+                            action_id,
+                            false,
+                            if enabling {
+                                tf!(
+                                    "临时连接 {} 失败：{}",
+                                    "Temporary connect for {} failed: {}",
+                                    "{} の一時接続に失敗しました：{}",
+                                    server,
+                                    reason
+                                )
+                            } else {
+                                tf!(
+                                    "临时断开 {} 失败：{}",
+                                    "Temporary disconnect for {} failed: {}",
+                                    "{} の一時切断に失敗しました：{}",
+                                    server,
+                                    reason
+                                )
+                            },
+                            None,
+                        ),
+                    ),
+                }
+            }
+        }
         "recheck" => {
             let snapshot = collect_snapshot(ctx);
             let message = if !snapshot.ok {
@@ -3005,6 +3885,57 @@ mod tests {
         assert_eq!(r.state, "busy");
     }
 
+    #[test]
+    fn readiness_is_ready_for_active_session_in_another_project() {
+        let config = serde_json::json!([{"type": "document"}]);
+        let mcp = serde_json::json!({"data": []});
+        let active = serde_json::json!({
+            "data": {
+                "ses_1": {
+                    "type": "running",
+                    "location": {"directory": "D:\\work\\nodejs\\edgetunnel"}
+                }
+            }
+        });
+        let r = readiness_from_probes(
+            Some(&info_probe()),
+            Some(&config),
+            Some(&mcp),
+            Some(&active),
+            Some("D:/work/ai/openIdea_pro1/untitled"),
+            None,
+            CliKind::Unknown,
+        );
+        assert_eq!(r.state, "ready");
+    }
+
+    #[test]
+    fn readiness_is_ready_when_active_session_directory_is_unknown() {
+        let config = serde_json::json!([{"type": "document"}]);
+        let mcp = serde_json::json!({"data": []});
+        let active = serde_json::json!({
+            "data": {"ses_1": {"type": "running"}}
+        });
+        let r = readiness_from_probes(
+            Some(&info_probe()),
+            Some(&config),
+            Some(&mcp),
+            Some(&active),
+            Some("D:/work/ai/openIdea_pro1/untitled"),
+            None,
+            CliKind::Unknown,
+        );
+        assert_eq!(r.state, "ready");
+    }
+
+    #[test]
+    fn active_session_ids_are_sanitized_before_lookup() {
+        assert!(usable_active_session_id("ses_d3e7fbb13ffeaZsqd7ggcVAHSN"));
+        assert!(!usable_active_session_id("ses_a/../other"));
+        assert!(!usable_active_session_id("not-a-session"));
+        assert!(!usable_active_session_id(""));
+    }
+
     fn config(
         kind: &str,
         url: &str,
@@ -3186,6 +4117,226 @@ mod tests {
         assert_eq!(percent_encode("a b&c/中文"), "a%20b%26c%2F%E4%B8%AD%E6%96%87");
     }
 
+    #[test]
+    fn builds_location_scoped_api_paths() {
+        assert_eq!(api_path_with_location("/api/mcp", None), "/api/mcp");
+        assert_eq!(
+            api_path_with_location("/api/mcp", Some("D:\\work\\proj")),
+            "/api/mcp?location%5Bdirectory%5D=D%3A%5Cwork%5Cproj"
+        );
+        assert_eq!(
+            api_path_with_location("/api/mcp?x=1", Some("D:/p")),
+            "/api/mcp?x=1&location%5Bdirectory%5D=D%3A%2Fp"
+        );
+    }
+
+    #[test]
+    fn parse_guidance_servers_extracts_names() {
+        let text = r#"<mcp_instructions>
+  <server name="github">
+    Use tools.
+  </server>
+  <server name='chrome-mcp-server'>
+  </server>
+  <server data-name="ignored" name="beta">
+  </server>
+  <server name="github"></server>
+</mcp_instructions>"#;
+        assert_eq!(
+            parse_guidance_servers(text),
+            vec![
+                "github".to_string(),
+                "chrome-mcp-server".to_string(),
+                "beta".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn request_preview_parses_guidance_tools_and_stale_servers() {
+        let usage = serde_json::json!({
+            "data": {
+                "throughSeq": 42,
+                "estimatedTotal": 1234,
+                "window": {
+                    "limit": 200000,
+                    "model": {"providerID": "opencode", "id": "model-x"}
+                },
+                "prompt": {
+                    "source": "live",
+                    "system": [
+                        {"label": "codemode", "source": "core/codemode", "chars": 10, "tokens": 20, "text": "# Code Mode"},
+                        {"label": "mcp-guidance", "source": "core/mcp-guidance", "chars": 90, "tokens": 30, "text": "<mcp_instructions><server name=\"alpha\"></server><server name=\"beta\"></server></mcp_instructions>"}
+                    ],
+                    "tools": [
+                        {"label": "read", "source": "tool/read", "chars": 5, "tokens": 4, "text": "{}"},
+                        {"label": "alpha_search", "source": "tool/alpha_search", "chars": 10, "tokens": 15, "text": "{}"}
+                    ]
+                },
+                "steps": [
+                    {"seq": 1, "messageID": "msg_a", "label": "hello", "primary": "chat", "prompt": 100, "input": 90, "output": 10, "reasoning": 2, "cacheRead": 50, "cacheWrite": 0, "delta": 100},
+                    {"seq": 2, "messageID": "msg_b", "label": "read file", "primary": "files", "prompt": 150, "input": 40, "output": 20, "reasoning": 5, "cacheRead": 110, "cacheWrite": 0, "delta": 50}
+                ]
+            }
+        });
+        let mcp = serde_json::json!({
+            "data": [
+                {"name": "alpha", "status": {"status": "disabled"}},
+                {"name": "beta", "status": {"status": "connected"}}
+            ]
+        });
+        let pv = parse_request_preview(
+            "ses_test".to_string(),
+            "Test session".to_string(),
+            "idle",
+            &usage,
+            Some(&mcp),
+        );
+        assert_eq!(pv.total_tokens, 1234);
+        assert_eq!(pv.window_limit, Some(200000));
+        assert_eq!(pv.model.as_deref(), Some("opencode/model-x"));
+        assert_eq!(pv.prompt_source, "live");
+        assert_eq!(pv.system_tokens, 50);
+        assert_eq!(pv.tools_tokens, 19);
+        assert_eq!(pv.mcp_guidance_tokens, 30);
+        assert_eq!(pv.mcp_guidance_servers, vec!["alpha".to_string(), "beta".to_string()]);
+        assert_eq!(pv.mcp_guidance_blocks.len(), 2);
+        assert_eq!(pv.mcp_guidance_blocks[0].name, "alpha");
+        assert_eq!(pv.mcp_guidance_blocks[1].name, "beta");
+        assert_eq!(pv.mcp_tools, vec!["alpha_search".to_string()]);
+        assert_eq!(pv.tools[1].mcp_server, "alpha");
+        let blocks = parse_guidance_blocks(
+            "<mcp_instructions><server name=\"github\">Use issues.</server><server name='bitbucket'>Use PRs.</server></mcp_instructions>",
+        );
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].name, "github");
+        assert_eq!(blocks[0].text, "Use issues.");
+        assert_eq!(blocks[1].name, "bitbucket");
+        assert_eq!(blocks[1].text, "Use PRs.");
+        assert_eq!(pv.mcp_tokens, 45);
+        assert_eq!(pv.stale_mcp_servers, vec!["alpha".to_string()]);
+        assert!(pv.code_mode);
+        assert!(pv.system[1].is_mcp);
+        assert!(pv.tools[1].is_mcp);
+        assert_eq!(pv.steps.len(), 2);
+        assert_eq!(pv.steps[0].seq, 1);
+        assert_eq!(pv.steps[0].label, "hello");
+        assert_eq!(pv.steps[0].primary, "chat");
+        assert_eq!(pv.steps[0].prompt, 100);
+        assert_eq!(pv.steps[0].output, 10);
+        assert_eq!(pv.steps[0].reasoning, 2);
+        assert_eq!(pv.steps[0].cache_read, 50);
+        assert_eq!(pv.steps[1].message_id, "msg_b");
+        assert_eq!(pv.steps[1].delta, 50);
+        assert_eq!(pv.error, None);
+    }
+
+    #[test]
+    fn request_preview_keeps_last_ten_turns_and_skips_capture_sessions() {
+        let steps: Vec<Value> = (1..=12)
+            .map(|seq| {
+                serde_json::json!({
+                    "seq": seq,
+                    "messageID": format!("msg_a{seq}"),
+                    "label": format!("step {seq}"),
+                    "primary": "chat",
+                    "prompt": 1000 + seq,
+                    "output": 10,
+                    "delta": 5
+                })
+            })
+            .collect();
+        let usage = serde_json::json!({
+            "data": {
+                "estimatedTotal": 2000,
+                "prompt": {"source": "live", "system": [], "tools": []},
+                "steps": steps
+            }
+        });
+        let mut pv = parse_request_preview(
+            "ses_test".to_string(),
+            "Test".to_string(),
+            "idle",
+            &usage,
+            None,
+        );
+        assert_eq!(pv.steps.len(), 12);
+
+        let mut msgs: Vec<Value> = Vec::new();
+        for seq in 1..=12u64 {
+            msgs.push(serde_json::json!({
+                "id": format!("msg_u{seq}"),
+                "type": "user",
+                "time": {"created": seq * 10},
+                "text": format!("question {seq}")
+            }));
+            msgs.push(serde_json::json!({
+                "id": format!("msg_a{seq}"),
+                "type": "assistant",
+                "time": {"created": seq * 10 + 1}
+            }));
+        }
+        let messages = serde_json::json!({"data": msgs});
+        attach_step_questions(&mut pv, &messages);
+        assert_eq!(pv.steps.len(), PREVIEW_RECENT_TURNS);
+        assert_eq!(pv.steps.first().map(|s| s.seq), Some(3));
+        assert_eq!(pv.steps.first().map(|s| s.turn_id.as_str()), Some("msg_u3"));
+        assert_eq!(pv.steps.first().map(|s| s.question.as_str()), Some("question 3"));
+        assert_eq!(pv.steps.last().map(|s| s.seq), Some(12));
+        assert_eq!(pv.steps.last().map(|s| s.prompt), Some(1012));
+
+        let capture = serde_json::json!({"title": "opencode-mem-capture"});
+        let real = serde_json::json!({"title": "Real session"});
+        assert!(is_capture_session(&capture));
+        assert!(!is_capture_session(&real));
+    }
+
+    #[test]
+    fn attach_step_questions_maps_each_step_to_its_user_message() {
+        let steps: Vec<Value> = (1..=4)
+            .map(|seq| {
+                serde_json::json!({
+                    "seq": seq,
+                    "messageID": format!("msg_a{seq}"),
+                    "label": format!("step {seq}"),
+                    "prompt": 100
+                })
+            })
+            .collect();
+        let usage = serde_json::json!({
+            "data": {
+                "estimatedTotal": 500,
+                "prompt": {"source": "live", "system": [], "tools": []},
+                "steps": steps
+            }
+        });
+        let mut pv = parse_request_preview(
+            "ses_test".to_string(),
+            "Test".to_string(),
+            "idle",
+            &usage,
+            None,
+        );
+        let messages = serde_json::json!({
+            "data": [
+                {"id": "msg_a4", "type": "assistant", "time": {"created": 50}},
+                {"id": "msg_u2", "type": "user", "time": {"created": 40}, "text": "second question"},
+                {"id": "msg_a3", "type": "assistant", "time": {"created": 30}},
+                {"id": "msg_a2", "type": "assistant", "time": {"created": 20}},
+                {"id": "msg_a1", "type": "assistant", "time": {"created": 10}},
+                {"id": "msg_u1", "type": "user", "time": {"created": 5}, "text": "first question"}
+            ]
+        });
+        attach_step_questions(&mut pv, &messages);
+        assert_eq!(pv.steps[0].question, "first question");
+        assert_eq!(pv.steps[1].question, "first question");
+        assert_eq!(pv.steps[2].question, "first question");
+        assert_eq!(pv.steps[3].question, "second question");
+        assert_eq!(pv.steps[0].turn_id, "msg_u1");
+        assert_eq!(pv.steps[2].turn_id, "msg_u1");
+        assert_eq!(pv.steps[3].turn_id, "msg_u2");
+    }
+
     mod flows {
         use super::*;
         use openidea_plugin::mock::MockHost;
@@ -3264,6 +4415,78 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("READY"));
+        }
+
+        #[test]
+        fn refresh_resolves_active_session_directory_via_session_get() {
+            let host = mock_host();
+            host.set_project_root(Some("D:\\work\\ai\\openIdea_pro1\\untitled"));
+            let same_project = Arc::new(std::sync::Mutex::new(false));
+            let same_project_for_proc = same_project.clone();
+            host.on_process("opencode", move |args, _| {
+                match arg_strings(args).as_slice() {
+                    ["mcp", "list"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "● github  connected\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["api", "GET", "/api/info"] => Ok(json_output(serde_json::json!({
+                        "version": "2.7.0",
+                        "pid": 24492,
+                        "urls": ["http://127.0.0.1:28894"]
+                    }))),
+                    ["api", "GET", "/api/config"] => Ok(json_output(serde_json::json!([
+                        {"type": "document"}
+                    ]))),
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/mcp") => Ok(json_output(serde_json::json!({
+                        "data": [{"name": "github", "status": {"status": "connected"}}]
+                    }))),
+                    // OpenCode 2.7 returns no directory in the active payload.
+                    ["api", "GET", "/api/session/active"] => Ok(json_output(serde_json::json!({
+                        "data": {"ses_other": {"type": "running"}}
+                    }))),
+                    ["api", "GET", "/api/session/ses_other"] => {
+                        let dir = if *same_project_for_proc.lock().unwrap() {
+                            "D:\\work\\ai\\openIdea_pro1\\untitled"
+                        } else {
+                            "D:\\work\\nodejs\\edgetunnel"
+                        };
+                        Ok(json_output(serde_json::json!({
+                            "data": {
+                                "id": "ses_other",
+                                "location": {"directory": dir}
+                            }
+                        })))
+                    }
+                    other => Err(Error::Invalid(format!("unexpected args: {other:?}"))),
+                }
+            });
+
+            let mut plugin = McpStatusPlugin;
+            let refresh = || ViewEvent::Message(r#"{"type":"refresh"}"#.into());
+            plugin.handle(VIEW_ID, refresh(), &host.invocation()).unwrap();
+            let msgs = messages(&host);
+            assert_eq!(msgs.len(), 1);
+            assert_eq!(
+                msgs[0]["readiness"]["state"], "ready",
+                "a running session in another project must not mark this project busy"
+            );
+
+            *same_project.lock().unwrap() = true;
+            plugin.handle(VIEW_ID, refresh(), &host.invocation()).unwrap();
+            let msgs = messages(&host);
+            assert_eq!(msgs.len(), 2);
+            assert_eq!(msgs[1]["readiness"]["state"], "busy");
+
+            let lookups = host
+                .process_runs()
+                .into_iter()
+                .filter(|r| arg_strings(&r.args) == ["api", "GET", "/api/session/ses_other"])
+                .count();
+            assert_eq!(lookups, 2, "each refresh resolves the active session directory");
         }
 
         #[test]
@@ -3691,6 +4914,142 @@ mod tests {
         }
 
         #[test]
+        fn runtime_toggle_and_request_preview_show_stale_instruction_after_disconnect() {
+            let host = mock_host();
+            host.set_project_root(Some("D:\\work\\ai\\openIdea_pro1\\untitled"));
+            let disconnected = Arc::new(AtomicBool::new(false));
+            let disconnected_proc = disconnected.clone();
+            host.on_process("opencode", move |args, _| {
+                match arg_strings(args).as_slice() {
+                    ["--version"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "2.7.0\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["mcp", "list"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "● alpha  connected\n● beta  connected\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["api", "GET", "/api/info"] => Ok(json_output(serde_json::json!({
+                        "version": "2.7.0",
+                        "urls": ["http://127.0.0.1:28894"]
+                    }))),
+                    ["api", "GET", "/api/config"] => Ok(json_output(serde_json::json!([
+                        {"type": "document"}
+                    ]))),
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/mcp?") => {
+                        let alpha_state = if disconnected_proc.load(Ordering::SeqCst) {
+                            "disabled"
+                        } else {
+                            "connected"
+                        };
+                        Ok(json_output(serde_json::json!({
+                            "data": [
+                                {"name": "alpha", "status": {"status": alpha_state}},
+                                {"name": "beta", "status": {"status": "connected"}}
+                            ]
+                        })))
+                    }
+                    ["api", "GET", "/api/session/active"] => {
+                        Ok(json_output(serde_json::json!({ "data": {} })))
+                    }
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/session?") => {
+                        Ok(json_output(serde_json::json!({
+                            "data": [{
+                                "id": "ses_test",
+                                "title": "Preview session",
+                                "location": {"directory": "D:\\work\\ai\\openIdea_pro1\\untitled"}
+                            }]
+                        })))
+                    }
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/experimental/session/ses_test/context/usage") => {
+                        Ok(json_output(serde_json::json!({
+                            "data": {
+                                "throughSeq": 7,
+                                "estimatedTotal": 900,
+                                "window": {"limit": 200000, "model": {"providerID": "opencode", "id": "m"}},
+                                "prompt": {
+                                    "source": "live",
+                                    "system": [{
+                                        "label": "mcp-guidance",
+                                        "source": "core/mcp-guidance",
+                                        "chars": 70,
+                                        "tokens": 25,
+                                        "text": "<mcp_instructions><server name=\"alpha\"></server><server name=\"beta\"></server></mcp_instructions>"
+                                    }],
+                                    "tools": []
+                                }
+                            }
+                        })))
+                    }
+                    ["api", "POST", path]
+                        if *path
+                            == "/api/experimental/mcp/alpha/disconnect?location%5Bdirectory%5D=D%3A%5Cwork%5Cai%5CopenIdea_pro1%5Cuntitled" =>
+                    {
+                        disconnected_proc.store(true, Ordering::SeqCst);
+                        Ok(ProcessOutput {
+                            status: Some(0),
+                            stdout: String::new(),
+                            stderr: String::new(),
+                        })
+                    }
+                    other => Err(Error::Invalid(format!("unexpected args: {other:?}"))),
+                }
+            });
+
+            let mut plugin = McpStatusPlugin;
+            let refresh = ViewEvent::Message(r#"{"type":"refresh"}"#.into());
+            plugin.handle(VIEW_ID, refresh, &host.invocation()).unwrap();
+            let msgs = messages(&host);
+            let snap = msgs.last().unwrap();
+            assert_eq!(snap["runtimeToggle"], true);
+            assert_eq!(snap["requestPreview"]["mcpGuidanceServers"], serde_json::json!(["alpha", "beta"]));
+            assert_eq!(snap["requestPreview"]["staleMcpServers"], serde_json::json!([]));
+            assert_eq!(snap["requestPreview"]["sessionState"], "idle");
+
+            let toggle = ViewEvent::Message(
+                r#"{"type":"fix-action","server":"alpha","action":"disconnect"}"#.into(),
+            );
+            plugin.handle(VIEW_ID, toggle, &host.invocation()).unwrap();
+            let msgs = messages(&host);
+            let snap = msgs
+                .iter()
+                .rev()
+                .find(|m| m["type"] == "snapshot")
+                .expect("fresh snapshot after toggle");
+            let alpha = snap["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == "alpha")
+                .unwrap();
+            assert_eq!(alpha["state"], "disabled");
+            let beta = snap["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == "beta")
+                .unwrap();
+            assert_eq!(beta["state"], "connected");
+            assert_eq!(snap["requestPreview"]["staleMcpServers"], serde_json::json!(["alpha"]));
+            let result = msgs.last().unwrap();
+            assert_eq!(result["type"], "action-result");
+            assert_eq!(result["action"], "disconnect");
+            assert_eq!(result["ok"], true);
+            assert!(result["message"].as_str().unwrap().contains("临时断开"));
+        }
+
+        #[test]
         fn v1_cli_reports_ready_from_mcp_list_without_api_probes() {
             let host = mock_host();
             host.on_process("opencode", |args, _| {
@@ -3727,12 +5086,31 @@ mod tests {
             assert_eq!(msgs[0]["total"], 2);
             assert_eq!(msgs[0]["connected"], 1);
             assert_eq!(msgs[0]["failed"], 1);
+            assert_eq!(msgs[0]["cliKind"], "v1");
+            assert_eq!(msgs[0]["runtimeToggle"], false);
+            assert!(msgs[0]["requestPreview"].is_null());
             // v1 must not call the v2-only `opencode api` probes.
             let runs: Vec<Vec<String>> = host.process_runs().into_iter().map(|r| r.args).collect();
             assert!(
                 runs.iter().all(|args| arg_strings(args) != ["api", "GET", "/api/info"]),
                 "v1 must not probe the v2 service API: {runs:?}"
             );
+
+            // v2-only runtime toggle is rejected with a v1-specific message.
+            plugin
+                .handle(
+                    VIEW_ID,
+                    ViewEvent::Message(
+                        r#"{"type":"fix-action","server":"github","action":"connect"}"#.into(),
+                    ),
+                    &host.invocation(),
+                )
+                .unwrap();
+            let msgs = messages(&host);
+            let result = msgs.last().unwrap();
+            assert_eq!(result["type"], "action-result");
+            assert_eq!(result["ok"], false);
+            assert!(result["message"].as_str().unwrap().contains("v1"));
         }
 
         #[test]

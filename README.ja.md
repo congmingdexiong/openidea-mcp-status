@@ -4,14 +4,29 @@
 
 **OpenCode 専用プラグインです。** このプラグインは [OpenCode](https://opencode.ai/docs/) 専用に作られており、`opencode` CLI とローカルサービスに問い合わせて MCP の接続状態とセッションの準備状態を表示します。他のツールやエージェントの MCP サーバーを読み取ったり管理したりすることはなく、OpenCode がインストールされていない環境では何も行いません。
 
-**OpenCode v1 と v2 の両方に対応。** プラグインは `opencode --version`（10 分間キャッシュ）を実行してプローブを調整します：v2 ではバックグラウンドサービス API（`opencode api GET /api/...`）を読み取り、修復には `opencode reload` / `opencode service restart` を使います。v1 にはバックグラウンドサービス API もこれらのコマンドもないため、準備状態は `opencode mcp list` の結果から導き、修復案内は「OpenCode セッションを再起動（または `opencode serve` を再実行）」に置き換わり、存在しないコマンドへ誘導しません。CLI が古くて確認できない場合は、バナーにアップグレード方法（`opencode upgrade`）を表示します。
+**OpenCode v1 と v2 の両方に対応。** プラグインは `opencode --version`（10 分間キャッシュ）を実行してプローブを調整します：v2 ではバックグラウンドサービス API（`opencode api GET /api/...`）を読み取り、修復には `opencode reload` / `opencode service restart` を使います。v1 にはバックグラウンドサービス API もこれらのコマンドもないため、準備状態は `opencode mcp list` の結果から導き、修復案内は「OpenCode セッションを再起動（または `opencode serve` を再実行）」に置き換わり、存在しないコマンドへ誘導しません。CLI が古くて確認できない場合は、バナーにアップグレード方法（`opencode upgrade`）を表示します。実行時の一時接続/切断ボタンと「リクエスト内容」パネルは OpenCode v2 の実験的 API を使うため、v1 では表示されず、これらの機能には v2 が必要であることを示す通知がパネルに表示されます。
 
 OpenIDEA の右サイドバーに **OpenCode セッションの準備状態（READY / 読み込み中 / ビジー / 未準備）** と **各 MCP サーバーの接続状態** を表示し、失敗時の診断とワンクリック修復案内を提供します。
 
-- 上部バナーで現在のセッションに質問できるかどうかを表示：`READY · 質問できます` / `LOADING · 設定を読み込み中…` / `BUSY · 現在のセッションが応答中` / `NOT READY · OpenCode サービスが未準備`
-- その下に各 MCP サーバーの接続状態、エラー詳細、修復手順、自動更新を表示
+- 上部バナーで OpenCode に質問できるかどうかを表示：`READY · 質問できます` / `LOADING · 設定を読み込み中…` / `BUSY · このプロジェクトのセッションが応答中` / `NOT READY · OpenCode サービスが未準備`
+- その下に各 MCP サーバーの接続状態、エラー詳細、修復手順、自動更新を表示。OpenCode v2 では各カードに**一時切断 / 一時接続**ボタンもあり、今回の実行中のみ有効で設定ファイルは変更せず、再起動または再読み込みで設定状態に戻ります
+- **リクエスト内容**パネルは、このプロジェクトでアクティブまたは最新のセッションの**直近 10 件の質問**（submit で送信したメッセージ、新しい順）を表示し、各質問の下に対応するモデルリクエスト（provider step、ツール呼び出しで 1 回の送信から複数回発生することがあります）を展開できます：各モデルリクエストについて対応するユーザーの質問、サーバーへ送信した合計 tokens、システムプロンプト/ツール定義/会話コンテキストなどの内訳、モデル出力、キャッシュヒットを表示し、MCP 内容を含むリクエストには `MCP` マークと対象サーバー/ツールを表示します。下の折りたたみから現在のシステムプロンプトとツール定義の原文（`core/mcp-guidance` に含まれる MCP サーバー一覧を含む）も確認できます。まだリクエストがない空のセッションでは次のリクエストのベースラインを表示します。実行時の切断は**新しく作成したセッションにのみ**反映され、既に開いているセッションには古い指示が残ります（パネルに明示）。新しいセッションで質問し直してから確認すると、切断した MCP が消え残りが残っていることを確認できます
 - 既定では **10 分ごと**に自動チェックします。「更新」または「再チェック」を押すと即時に確認できます。未準備の間（および修復アクションの後）は数秒ごとに再確認し、ウィンドウにフォーカスが戻ったとき前回の確認が古ければ即座に再プローブします
 - パネル UI は**中国語・英語・日本語**に対応：パネル上部のセレクターで表示言語を切り替えられ、選択は記憶されて次回起動時にも引き継がれます（いつでも変更可能）
+
+### 実行時の「一時切断 / 一時接続」の適用範囲
+
+**現在の OpenCode バックグラウンドサービス × 現在のプロジェクトディレクトリ** に対する実行時スイッチであり、特定の session には紐づかず、設定ファイルも変更しません。パネル内の「一時切断 / 一時接続の適用範囲」からもいつでも確認できます：
+
+| 範囲 | 影響 |
+| --- | --- |
+| 同じプロジェクトディレクトリで後から作成する task/session（OpenIDEA またはターミナルの通常の `opencode`） | 影響あり。この MCP の指示・ツールを含まなくなります |
+| クリック前に開いていた session（OpenIDEA またはターミナル） | 新しいセッションを作るまで古い指示が残る場合があります |
+| 他のプロジェクトディレクトリ | 影響なし（`location[directory]` で区別） |
+| `opencode --standalone` または別の server に接続したセッション | 影響なし |
+| OpenCode の設定ファイル | 変更しません |
+| OpenIDEA のウィンドウを閉じて開き直す | 元に戻りません（バックグラウンドサービスが動き続けます） |
+| 「接続」をクリック、`opencode reload`、バックグラウンドサービスまたは OpenCode の再起動 | 設定状態に戻ります |
 
 ## 前提条件
 
@@ -41,7 +56,7 @@ irm https://raw.githubusercontent.com/congmingdexiong/openidea-mcp-status/main/i
 3. OpenIDEA の再起動を促す
 
 OpenIDEA を再起動したら、右サイドバーの **「MCP 状態」** パネルを開きます（またはステータスバーの `MCP 状態` をクリック）。初回利用時に権限確認が表示されます：
-- `process:opencode` を許可（`opencode mcp list` と読み取り専用の `opencode api GET ...` の実行に使用）
+- `process:opencode` を許可（`opencode mcp list`、読み取り専用の `opencode api GET ...`、および**一時切断 / 一時接続**をクリックしたときのみ実行される `opencode api POST /api/experimental/mcp/{server}/connect|disconnect` に使用）
 - `project.read` を許可（現在のプロジェクトのルートパスの取得に使用）
 
 確認ダイアログでは、ローカルの `opencode` 実行ファイル（通常は `opencode.CMD` または `node_modules\@opencode\cli\bin\opencode.exe`）を選択してください。キャンセルした場合は **設定 → プラグイン → MCP Status → 権限** から再許可できます。
@@ -72,7 +87,7 @@ OpenIDEA を再起動したら、右サイドバーの **「MCP 状態」** パ�
 
 | 権限 | 用途 | 実行する固定コマンド |
 | --- | --- | --- |
-| `process:opencode` | OpenCode の MCP 接続状態とセッション準備状態を読み取る | `opencode --version`（v1/v2 の判定）、`opencode mcp list`、`opencode debug config`、`opencode api GET /api/info`、`/api/config`、`/api/mcp`、`/api/session/active`（v2 のみ）。修復操作を実行した場合のみ `opencode reload` または `opencode service restart` を実行し（v2 のみ、v1 ではセッション再起動を案内）、再認証時は統合ターミナルで `opencode mcp auth <server>` を開き、利用者が手動で認証を完了します |
+| `process:opencode` | OpenCode の MCP 接続状態・セッション準備状態・リクエスト内容を読み取り、実行時の MCP 一時切り替えを行う | `opencode --version`（v1/v2 の判定）、`opencode mcp list`、`opencode debug config`、`opencode api GET /api/info`、`/api/config`、`/api/mcp`（プロジェクト位置）、`/api/session/active`、`/api/session/{id}`、`/api/session?limit=10&order=desc&directory=...`、`/api/experimental/session/{id}/context/usage?includeText=true`（v2 のみ）。修復または一時切り替え操作を実行した場合のみ `opencode reload`、`opencode service restart`、`opencode api POST /api/experimental/mcp/{server}/connect|disconnect` を実行し（v2 のみ、v1 ではセッション再起動を案内）、再認証時は統合ターミナルで `opencode mcp auth <server>` を開き、利用者が手動で認証を完了します |
 | `project.read` | 現在のプロジェクトのルートパスを取得し、上記コマンドの作業ディレクトリをそのプロジェクトに設定してプロジェクト単位でセッションを照合する | プロジェクト内のファイル内容は読み取りません |
 | `storage` | パネルで選択した表示言語（中文 / English / 日本語）を記憶する | なし |
 
@@ -84,19 +99,23 @@ OpenIDEA を再起動したら、右サイドバーの **「MCP 状態」** パ�
 
 ## READY（準備完了）の判定方法
 
-パネルは許可済みの `opencode` 実行ファイルを使って、次の読み取り専用コマンドを組み合わせて判定します：
+パネルは許可済みの `opencode` 実行ファイルを使って、次のコマンドを組み合わせて判定します（POST コマンドは一時切り替えボタンを押したときのみ実行されます）：
 
 | コマンド | 役割 |
 | --- | --- |
 | `opencode api GET /api/info` | バックグラウンドサービスが稼働中か |
 | `opencode api GET /api/config` | 設定ファイルの読み込みが完了したか |
-| `opencode api GET /api/mcp` | `pending`（初期化中）の MCP が残っているか |
-| `opencode api GET /api/session/active` | このプロジェクトでセッションが応答を生成中か |
+| `opencode api GET /api/mcp?location[directory]=...` | このプロジェクトで `pending`（初期化中）の MCP が残っているか |
+| `opencode api GET /api/session/active` | セッションが応答を生成中か |
+| `opencode api GET /api/session/{id}` | アクティブなセッションがどのプロジェクトに属するか（OpenCode 2.7 のアクティブ一覧にはディレクトリが含まれないため ID で照会し、同じプロジェクトのセッションだけを BUSY と判定します） |
+| `opencode api GET /api/session?limit=10&order=desc&directory=...` | アクティブなセッションがないとき、このプロジェクトの最新セッションを探す（「リクエスト内容」用。`opencode-mem-capture` などの内部キャプチャセッションは除外） |
+| `opencode api GET /api/experimental/session/{id}/context/usage?includeText=true` | 「リクエスト内容」パネル：直近 10 件のリクエストの token 内訳、システムプロンプト、ツール定義、MCP 内容、トークン数 |
+| `opencode api POST /api/experimental/mcp/{server}/disconnect` または `/connect` | このプロジェクトの実行時一時切り替え。設定は変更せず、再起動/再読み込みで戻り、後に作成したセッションのみに反映されます |
 | `opencode mcp list` | 各 MCP サーバーの接続状態とエラー詳細 |
 
 - サービス稼働中 + 設定読み込み完了 + `pending` の MCP なし + セッションが待機状態 → **READY · 質問できます**
 - `pending` の MCP あり、または設定が未読み込み → **LOADING**（設定未完了によるエラーを避けるため、質問は待ってください）
-- セッションが生成中 → **BUSY**
+- このプロジェクトのセッションが生成中 → **BUSY**
 - サービス利用不可 → **NOT READY**
 
 > 補足：ある MCP が `failed`（例：ローカルの Chrome 拡張ブリッジが起動していない）と表示されても READY はブロックされず、ヒントとして表示されるだけで質問には影響しません。
