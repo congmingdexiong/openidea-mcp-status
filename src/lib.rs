@@ -1815,7 +1815,9 @@ fn enrich_active_directories(
 }
 
 fn normalize_dir(path: &str) -> String {
-    path.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase()
+    // Preserve case for case-sensitive filesystem support;
+    // only normalize backslashes to POSIX format.
+    path.replace('\\', "/").trim_end_matches('/').to_string()
 }
 
 /// Runs the approved `opencode` executable with `args`, extending the call
