@@ -4492,6 +4492,90 @@ mod tests {
         }
 
         #[test]
+        fn request_inspector_does_not_fetch_content_from_case_different_project() {
+            let host = mock_host();
+            host.set_project_root(Some("/work/app"));
+            host.on_process("opencode", move |args, _| {
+                match arg_strings(args).as_slice() {
+                    ["mcp", "list"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "● github  connected\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["api", "GET", "/api/info"] => Ok(json_output(serde_json::json!({
+                        "version": "2.7.0",
+                        "pid": 24492,
+                        "urls": ["http://127.0.0.1:28894"]
+                    }))),
+                    ["api", "GET", "/api/config"] => Ok(json_output(serde_json::json!([
+                        {"type": "document"}
+                    ]))),
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/mcp") => Ok(json_output(serde_json::json!({
+                        "data": [{"name": "github", "status": {"status": "connected"}}]
+                    }))),
+                    // Active session in a case-different directory (/work/App vs /work/app)
+                    ["api", "GET", "/api/session/active"] => Ok(json_output(serde_json::json!({
+                        "data": {
+                            "ses_other": {
+                                "type": "running",
+                                "location": {"directory": "/work/App"}
+                            }
+                        }
+                    }))),
+                    // Content request for the case-different session - should NOT be called
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/experimental/session/ses_other/context/usage") => {
+                        Ok(json_output(serde_json::json!({
+                            "data": {
+                                "throughSeq": 7,
+                                "estimatedTotal": 900,
+                                "window": {"limit": 200000, "model": {"providerID": "opencode", "id": "m"}},
+                                "prompt": {
+                                    "source": "live",
+                                    "system": [{
+                                        "label": "mcp-guidance",
+                                        "source": "core/mcp-guidance",
+                                        "chars": 70,
+                                        "tokens": 25,
+                                        "text": "<mcp_instructions><server name=\"github\"></server></mcp_instructions>"
+                                    }],
+                                    "tools": []
+                                }
+                            }
+                        })))
+                    }
+                    other => Err(Error::Invalid(format!("unexpected args: {other:?}"))),
+                }
+            });
+
+            let mut plugin = McpStatusPlugin;
+            let refresh = || ViewEvent::Message(r#"{"type":"refresh"}"#.into());
+            plugin.handle(VIEW_ID, refresh(), &host.invocation()).unwrap();
+
+            // Assert that no content request was made for the case-different session
+            let content_requests = host
+                .process_runs()
+                .into_iter()
+                .filter(|r| {
+                    let args = arg_strings(&r.args);
+                    args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/experimental/session/")
+                })
+                .count();
+            assert_eq!(
+                content_requests, 0,
+                "no content request should be made for a session in a case-different directory"
+            );
+        }
+
+        #[test]
         fn fix_for_token_failure_auto_reloads_and_recheck_reports_success() {
             let host = mock_host();
             let connected = Arc::new(AtomicBool::new(false));
