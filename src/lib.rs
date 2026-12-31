@@ -1349,7 +1349,9 @@ struct ReadinessCheck {
 /// Adds the project location to an OpenCode v2 API path so MCP state is read
 /// from the current project rather than the service's default location.
 fn api_path_with_location(path: &str, project_dir: Option<&str>) -> String {
-    let Some(dir) = project_dir.map(str::trim).filter(|dir| !dir.is_empty()) else {
+    // Do not trim the directory: whitespace is a valid file-name character on
+    // POSIX, and `/work/app ` is a different directory from `/work/app`.
+    let Some(dir) = project_dir.filter(|dir| !dir.is_empty()) else {
         return path.to_string();
     };
     let sep = if path.contains('?') { '&' } else { '?' };
@@ -1815,12 +1817,16 @@ fn enrich_active_directories(
 }
 
 fn normalize_dir(path: &str) -> String {
-    // Preserve case: paths differing only in case can be different directories
-    // on a case-sensitive filesystem. Only Windows paths (a drive letter or a
-    // UNC prefix) treat `\` as a separator; on POSIX a backslash is a literal
-    // file-name character, so it must not be rewritten.
-    let path = path.trim();
-    let windows = path.as_bytes().get(1) == Some(&b':') || path.starts_with("\\\\");
+    // Preserve case and filename whitespace: paths differing only in case or a
+    // trailing space can be different directories on a case-sensitive POSIX
+    // filesystem. Only Windows paths (an ASCII drive letter followed by `:` or
+    // a UNC prefix) treat `\` as a separator; on POSIX a backslash is a literal
+    // file-name character, so it must not be rewritten. An absolute POSIX path
+    // such as `/:foo` must not enter the Windows branch even though its second
+    // byte is `:`.
+    let bytes = path.as_bytes();
+    let windows = (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+        || path.starts_with("\\\\");
     let normalized = if windows {
         path.replace('\\', "/")
     } else {
@@ -4152,6 +4158,18 @@ mod tests {
             api_path_with_location("/api/mcp?x=1", Some("D:/p")),
             "/api/mcp?x=1&location%5Bdirectory%5D=D%3A%2Fp"
         );
+        assert_eq!(
+            api_path_with_location("/api/mcp", Some("/work/app ")),
+            "/api/mcp?location%5Bdirectory%5D=%2Fwork%2Fapp%20"
+        );
+        assert_eq!(
+            api_path_with_location("/api/experimental/mcp/alpha/disconnect", Some("/work/app ")),
+            "/api/experimental/mcp/alpha/disconnect?location%5Bdirectory%5D=%2Fwork%2Fapp%20"
+        );
+        assert_eq!(
+            api_path_with_location("/api/experimental/mcp/alpha/connect", Some("/work/app ")),
+            "/api/experimental/mcp/alpha/connect?location%5Bdirectory%5D=%2Fwork%2Fapp%20"
+        );
     }
 
     #[test]
@@ -4756,11 +4774,173 @@ mod tests {
         }
 
         #[test]
+        fn request_inspector_does_not_fetch_content_from_trailing_space_active_session() {
+            let host = mock_host();
+            host.set_project_root(Some("/work/app"));
+            host.on_process("opencode", move |args, _| {
+                match arg_strings(args).as_slice() {
+                    ["mcp", "list"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "● github  connected\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["api", "GET", "/api/info"] => Ok(json_output(serde_json::json!({
+                        "version": "2.7.0",
+                        "pid": 24492,
+                        "urls": ["http://127.0.0.1:28894"]
+                    }))),
+                    ["api", "GET", "/api/config"] => Ok(json_output(serde_json::json!([
+                        {"type": "document"}
+                    ]))),
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/mcp") => Ok(json_output(serde_json::json!({
+                        "data": [{"name": "github", "status": {"status": "connected"}}]
+                    }))),
+                    // On POSIX `/work/app ` (trailing space) is a different
+                    // directory from `/work/app`.
+                    ["api", "GET", "/api/session/active"] => Ok(json_output(serde_json::json!({
+                        "data": {
+                            "ses_space_active": {
+                                "type": "running",
+                                "location": {"directory": "/work/app "}
+                            }
+                        }
+                    }))),
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/session?") => Ok(json_output(serde_json::json!({
+                        "data": []
+                    }))),
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && (args[2].starts_with("/api/experimental/session/ses_space_active/context/usage")
+                            || args[2].starts_with("/api/session/ses_space_active/message")) => {
+                        Err(Error::Invalid("must not fetch content for another POSIX directory".into()))
+                    }
+                    other => Err(Error::Invalid(format!("unexpected args: {other:?}"))),
+                }
+            });
+
+            let mut plugin = McpStatusPlugin;
+            let refresh = || ViewEvent::Message(r#"{"type":"refresh"}"#.into());
+            plugin.handle(VIEW_ID, refresh(), &host.invocation()).unwrap();
+
+            let msgs = messages(&host);
+            let snap = msgs.last().unwrap();
+            assert_eq!(
+                snap["readiness"]["state"], "ready",
+                "a session in /work/app  must not mark /work/app busy"
+            );
+            assert!(snap["requestPreview"].is_null());
+
+            let runs: Vec<Vec<String>> = host.process_runs().into_iter().map(|r| r.args).collect();
+            for args in &runs {
+                let a = arg_strings(args);
+                if a.len() >= 3 && a[0] == "api" && a[1] == "GET" {
+                    assert!(
+                        !a[2].starts_with("/api/experimental/session/ses_space_active/"),
+                        "must not fetch context for the trailing-space directory session: {a:?}"
+                    );
+                    assert!(
+                        !a[2].starts_with("/api/session/ses_space_active/message"),
+                        "must not fetch messages for the trailing-space directory session: {a:?}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn request_inspector_does_not_fetch_content_from_trailing_space_recent_session() {
+            let host = mock_host();
+            host.set_project_root(Some("/work/app"));
+            host.on_process("opencode", move |args, _| {
+                match arg_strings(args).as_slice() {
+                    ["mcp", "list"] => Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "● github  connected\n".to_string(),
+                        stderr: String::new(),
+                    }),
+                    ["api", "GET", "/api/info"] => Ok(json_output(serde_json::json!({
+                        "version": "2.7.0",
+                        "pid": 24492,
+                        "urls": ["http://127.0.0.1:28894"]
+                    }))),
+                    ["api", "GET", "/api/config"] => Ok(json_output(serde_json::json!([
+                        {"type": "document"}
+                    ]))),
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/mcp") => Ok(json_output(serde_json::json!({
+                        "data": [{"name": "github", "status": {"status": "connected"}}]
+                    }))),
+                    ["api", "GET", "/api/session/active"] => Ok(json_output(serde_json::json!({
+                        "data": {}
+                    }))),
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && args[2].starts_with("/api/session?") => Ok(json_output(serde_json::json!({
+                        "data": [{
+                            "id": "ses_space_recent",
+                            "title": "Other project",
+                            "location": {"directory": "/work/app "}
+                        }]
+                    }))),
+                    args if args.len() >= 3
+                        && args[0] == "api"
+                        && args[1] == "GET"
+                        && (args[2].starts_with("/api/experimental/session/ses_space_recent/context/usage")
+                            || args[2].starts_with("/api/session/ses_space_recent/message")) => {
+                        Err(Error::Invalid("must not fetch content for another POSIX directory".into()))
+                    }
+                    other => Err(Error::Invalid(format!("unexpected args: {other:?}"))),
+                }
+            });
+
+            let mut plugin = McpStatusPlugin;
+            let refresh = || ViewEvent::Message(r#"{"type":"refresh"}"#.into());
+            plugin.handle(VIEW_ID, refresh(), &host.invocation()).unwrap();
+
+            let msgs = messages(&host);
+            let snap = msgs.last().unwrap();
+            assert!(snap["requestPreview"].is_null());
+
+            let runs: Vec<Vec<String>> = host.process_runs().into_iter().map(|r| r.args).collect();
+            let mut recent_list_queries = 0;
+            for args in &runs {
+                let a = arg_strings(args);
+                if a.len() >= 3 && a[0] == "api" && a[1] == "GET" {
+                    if a[2].starts_with("/api/session?") {
+                        recent_list_queries += 1;
+                    }
+                    assert!(
+                        !a[2].starts_with("/api/experimental/session/ses_space_recent/"),
+                        "must not fetch context for the trailing-space directory session: {a:?}"
+                    );
+                    assert!(
+                        !a[2].starts_with("/api/session/ses_space_recent/message"),
+                        "must not fetch messages for the trailing-space directory session: {a:?}"
+                    );
+                }
+            }
+            assert!(recent_list_queries > 0, "the recent session list must be queried");
+        }
+
+        #[test]
         fn normalize_dir_preserves_case_and_posix_backslashes() {
             assert_eq!(normalize_dir("/work/a/b"), "/work/a/b");
             assert_eq!(normalize_dir("/work/a/b/"), "/work/a/b");
             assert_ne!(normalize_dir("/work/a/b"), normalize_dir("/work/a\\b"));
             assert_ne!(normalize_dir("/work/app"), normalize_dir("/work/App"));
+            assert_ne!(normalize_dir("/work/app"), normalize_dir("/work/app "));
+            assert_eq!(normalize_dir("/work/app "), "/work/app ");
+            assert_eq!(normalize_dir("/:foo\\bar"), "/:foo\\bar");
+            assert_ne!(normalize_dir("/:foo\\bar"), normalize_dir("/:foo/bar"));
             assert_eq!(normalize_dir("D:\\work\\app"), "D:/work/app");
             assert_eq!(normalize_dir("D:/work/app/"), "D:/work/app");
             assert_eq!(normalize_dir("D:\\"), "D:/");
